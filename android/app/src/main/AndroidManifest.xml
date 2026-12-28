@@ -26,6 +26,7 @@
     <!-- SMS from a computer (feature 5.3), asked for when the user allows a computer. -->
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
 
     <!-- Labels and launcher icons of the apps whose notifications are forwarded. -->
     <queries>
@@ -177,6 +178,20 @@
             android:name=".LinkService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice" />
+        <!-- The computer's wallpaper as this phone's (feature 8.1). -->
+        <service
+            android:name=".ComputerWallpaper"
+            android:exported="true"
+            android:icon="@drawable/ic_wallpaper"
+            android:label="Computer's wallpaper"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/computer_wallpaper" />
+        </service>
         <receiver
             android:name=".CancelTransferReceiver"
             android:exported="false" />

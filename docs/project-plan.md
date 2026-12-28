@@ -1300,7 +1300,7 @@ monitor source).
   ---------------------------------------------------------------------------
   \#    Feature                   Omarchy hook                  Status
   ----- ------------------------- ----------------------------- -------------
-  8.1   Living wallpaper: the     `current/background`, the     picked
+  8.1   Living wallpaper: the     `current/background`, the     building
         phone shows the           theme's `backgrounds/loops/`;
         computer's current        `ffmpeg` makes the portrait
         wallpaper, moving where   copy

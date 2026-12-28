@@ -96,6 +96,7 @@ enum class Plugin(val key: String, @DrawableRes val icon: Int, val title: String
     AGENTS("agents", R.drawable.ic_agent_usage, "AI agents", "Your AI coding agents' usage on the computer, and tasks for them from this phone.", true),
     ALERTS("alerts", R.drawable.ic_agent_alerts, "Agent alerts", "Know when a coding agent on the computer is blocked or finished.", true),
     COMPUTER("computer", R.drawable.ic_computers, "Computer status", "The computer's battery and whether it is locked, here and on a widget.", true),
+    WALLPAPER("wallpaper", R.drawable.ic_wallpaper, "Wallpaper", "The computer's wallpaper on this phone, moving if it moves there.", true),
     PHOTOS("photos", R.drawable.ic_photos, "Photos", "Photos you take go to the computer, which can also browse them.", true),
     FILES("files", R.drawable.ic_files, "File transfer", "Send files either way, screenshots included.", false),
     LINKS("links", R.drawable.ic_links, "Link sharing", "Open links on the other device.", false),
@@ -114,6 +115,7 @@ enum class Plugin(val key: String, @DrawableRes val icon: Int, val title: String
         AGENTS -> device.agentUsage
         ALERTS -> device.agentAlerts
         COMPUTER -> device.computerStatus
+        WALLPAPER -> device.wallpaper
         PHOTOS -> device.sendPhotos
         SMS -> device.sendSms
         FILES, LINKS, FIND, BATTERY, MICROPHONE, CAMERA, SCREEN -> true
@@ -129,6 +131,7 @@ enum class Plugin(val key: String, @DrawableRes val icon: Int, val title: String
         AGENTS -> app.setAgentUsage(device.id, on)
         ALERTS -> app.setAgentAlerts(device.id, on)
         COMPUTER -> app.setComputerStatus(device.id, on)
+        WALLPAPER -> app.setWallpaper(device.id, on)
         PHOTOS -> app.setSendPhotos(device.id, on)
         SMS -> app.setSendSms(device.id, on)
         FILES, LINKS, FIND, BATTERY, INPUT, MICROPHONE, CAMERA, SCREEN -> Unit
@@ -304,6 +307,16 @@ fun PluginScreen(
                 )
             }
             Plugin.COMPUTER -> ComputerSection(app)
+            Plugin.WALLPAPER -> {
+                WallpaperSection(app)
+                Explain(
+                    "how it works",
+                    "The computer sends its current wallpaper over Wi-Fi, the moving version if its theme has one, and the " +
+                        "new one when you change it there. It shows behind this app, and on the home and lock screen if " +
+                        "you set it as this phone's wallpaper. It holds still in battery saver, with animations turned " +
+                        "off, and stops while it is not on screen. Turning this off deletes it from this phone.",
+                )
+            }
             Plugin.PHOTOS -> {
                 SectionLabel("can browse your photos")
                 Rows(paired) { device ->

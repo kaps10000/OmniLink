@@ -80,7 +80,7 @@ class Files(private val app: OmniLinkApp) {
     private val manager get() = app.getSystemService(NotificationManager::class.java)
 
     fun attach(deviceId: String, link: Link, scope: CoroutineScope) {
-        transfers[deviceId] = Transfers(link, MediaStoreInbox(app), scope) { update(deviceId, it) }
+        transfers[deviceId] = Transfers(link, MediaStoreInbox(app, app.wallpapers), scope) { update(deviceId, it) }
     }
 
     /** Connected computers: where the share menu and the Files page send. */
@@ -160,6 +160,7 @@ class Files(private val app: OmniLinkApp) {
     private fun name(deviceId: String) = app.paired.value.find { it.id == deviceId }?.name ?: "computer"
 
     private fun update(deviceId: String, p: Progress) {
+        if (p.wallpaper) return app.wallpapers.progress(p)
         val key = "$deviceId/${p.transferId}"
         val computer = name(deviceId)
         val outcome = p.outcome
@@ -288,12 +289,13 @@ private class ThemeSource(private val jpeg: ByteArray, override val theme: List<
 }
 
 /** Pending entries in the Downloads collection under Download/OmniLink. Needs no permission on Android 10+. */
-private class MediaStoreInbox(private val context: Context) : Inbox {
+private class MediaStoreInbox(private val context: Context, private val wallpapers: Wallpapers) : Inbox {
     override fun free(): Long = runCatching {
         context.getSystemService(StorageManager::class.java).getAllocatableBytes(StorageManager.UUID_DEFAULT)
     }.getOrElse { Environment.getDataDirectory().usableSpace }
 
     override fun create(offer: FileOffer): Partial {
+        if (offer.wallpaper) return wallpapers.partial(offer)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(offer.name))
             if (offer.mimeType.isNotEmpty()) put(MediaStore.MediaColumns.MIME_TYPE, offer.mimeType)

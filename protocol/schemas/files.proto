@@ -51,6 +51,10 @@ message FileOffer {
   // Set when the file is a photo to make the desktop's theme from (feature
   // 7.4); then it is a JPEG and never lands in the download folder.
   PhotoTheme theme = 7;
+  // The computer's wallpaper, which the phone asked for with
+  // WallpaperRequest (feature 8.1). The phone keeps it to itself, not with
+  // the user's downloads, and refuses one it did not ask for.
+  bool wallpaper = 8;
 }
 
 // Feature 7.4: the colours the phone picked from the photo, "#rrggbb" in

@@ -169,6 +169,7 @@ pub struct Daemon {
     pub presence: presence::Presence,
     keepalive: Keepalive,
     pub theme: crate::theme::Theme,
+    pub wallpaper: crate::wallpaper::Wallpapers,
     pub workspaces: workspaces::Workspaces,
     /// Clipboard, lock state, browser and icon directory; a fake in tests.
     pub(crate) desktop: Arc<dyn clipboard::Desktop>,
@@ -202,6 +203,7 @@ impl Daemon {
             presence: presence::Presence::default(),
             keepalive: Keepalive::default(),
             theme: crate::theme::Theme::default(),
+            wallpaper: crate::wallpaper::Wallpapers::default(),
             workspaces: workspaces::Workspaces::default(),
             desktop: Arc::new(clipboard::Wayland::from_env()),
         }
@@ -446,6 +448,7 @@ impl Daemon {
         computer::forget(self, device_id);
         tasks::forget(self, device_id);
         workspaces::forget(self, device_id);
+        crate::wallpaper::forget(self, device_id);
         presence::forget(self, device_id);
         Ok(removed)
     }
@@ -467,6 +470,7 @@ impl Daemon {
         computer::forget(self, device_id);
         tasks::restart(self, device_id);
         workspaces::forget(self, device_id);
+        crate::wallpaper::forget(self, device_id);
         let session = Session {
             name: name.into(),
             outgoing,
@@ -518,6 +522,7 @@ impl Daemon {
             computer::forget(self, device_id);
             tasks::forget(self, device_id);
             workspaces::forget(self, device_id);
+            crate::wallpaper::forget(self, device_id);
             presence::left(self, device_id);
         }
     }
@@ -914,6 +919,14 @@ async fn dispatch(daemon: &Arc<Daemon>, peer_id: &str, envelope: &v1::Envelope) 
     }
     if kind == v1::AgentAlertsSync::full_name() {
         alerts::sync(daemon, peer_id, wire::unpack(envelope)?).await;
+        return Ok(true);
+    }
+    if kind == v1::WallpaperSync::full_name() {
+        crate::wallpaper::sync(daemon, peer_id, wire::unpack(envelope)?).await;
+        return Ok(true);
+    }
+    if kind == v1::WallpaperRequest::full_name() {
+        crate::wallpaper::requested(daemon, peer_id, wire::unpack(envelope)?).await?;
         return Ok(true);
     }
     if kind == v1::ComputerStatusSync::full_name() {

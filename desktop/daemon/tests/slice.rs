@@ -1962,6 +1962,7 @@ fn offer(id: &str, name: &str, data: &[u8]) -> v1::FileOffer {
         mime_type: String::new(),
         photo: false,
         theme: None,
+        wallpaper: false,
     }
 }
 
@@ -4476,6 +4477,132 @@ async fn desktop_theme_follows_omarchy() {
     std::fs::remove_file(current.join("theme/colors.toml")).unwrap();
     let theme: v1::DesktopTheme = phone.receive().await;
     assert_eq!(theme, v1::DesktopTheme::default());
+}
+
+#[tokio::test]
+async fn the_phone_gets_the_wallpaper_it_asks_for() {
+    use tokio::io::AsyncReadExt;
+    let current = temp_dir();
+    let backgrounds = current.join("theme/backgrounds");
+    std::fs::create_dir_all(backgrounds.join("loops")).unwrap();
+    let (still, moving) = (bytes(300_000), bytes(700_001));
+    std::fs::write(backgrounds.join("1-day.jpg"), &still).unwrap();
+    std::fs::write(backgrounds.join("loops/1-day.mp4"), &moving).unwrap();
+    std::fs::write(backgrounds.join("2-night.png"), b"night").unwrap();
+    std::fs::write(current.join("theme.name"), "koi-pond\n").unwrap();
+    let link = |name: &str| {
+        let _ = std::fs::remove_file(current.join("background"));
+        std::os::unix::fs::symlink(backgrounds.join(name), current.join("background")).unwrap();
+    };
+    link("1-day.jpg");
+    let poll = Duration::from_millis(50);
+    let dir = temp_dir();
+    let daemon = Arc::new(
+        Daemon::new(
+            Identity::load_or_create(&dir).unwrap(),
+            Registry::new(dir.join("devices.json")),
+            "desktop".into(),
+        )
+        .with_desktop(Arc::new(FakeDesktop::default()))
+        .with_theme(current.clone(), poll),
+    );
+    daemon.set_pairing(true);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(server::serve(
+        daemon.clone(),
+        listener,
+        approver(Arc::default(), true),
+    ));
+    let mut phone = Phone::connect(addr).await;
+    let mut events = daemon.subscribe();
+
+    // Off until asked for, and then nothing can be fetched either.
+    let ask = |file: &v1::WallpaperFile| v1::WallpaperRequest {
+        sha256: file.sha256.clone(),
+    };
+    phone
+        .conn
+        .send(&v1::WallpaperRequest {
+            sha256: vec![0; 32],
+        })
+        .await
+        .unwrap();
+    let error: v1::Error = phone.receive().await;
+    assert_eq!(error.code(), v1::ErrorCode::Invalid);
+
+    phone
+        .conn
+        .send(&v1::WallpaperSync { enabled: true })
+        .await
+        .unwrap();
+    let wallpaper: v1::Wallpaper = phone.receive().await;
+    assert_eq!(
+        (wallpaper.theme.as_str(), wallpaper.name.as_str()),
+        ("koi-pond", "1-day")
+    );
+    let looped = wallpaper.r#loop.clone().unwrap();
+    assert_eq!(looped.size, moving.len() as u64);
+
+    // The loop, over a data connection; the user is not told.
+    phone.conn.send(&ask(&looped)).await.unwrap();
+    let offer: v1::FileOffer = phone.receive().await;
+    assert!(offer.wallpaper);
+    assert_eq!(offer.sha256, looped.sha256);
+    let accept = v1::FileResponse {
+        transfer_id: offer.transfer_id.clone(),
+        accepted: true,
+        ..Default::default()
+    };
+    phone.conn.send(&accept).await.unwrap();
+    // The daemon must have read the answer before the data connection opens.
+    phone.got_nothing(&daemon).await;
+    let mut stream = Connection::connect(&phone.identity, "phone", addr)
+        .await
+        .unwrap()
+        .open_transfer(&offer.transfer_id, 0)
+        .await
+        .unwrap();
+    let mut got = Vec::new();
+    stream.read_to_end(&mut got).await.unwrap();
+    assert_eq!(got, moving);
+    let done = v1::FileDone {
+        transfer_id: offer.transfer_id,
+        ok: true,
+        ..Default::default()
+    };
+    phone.conn.send(&done).await.unwrap();
+
+    // A change is announced once, and the old files are no longer served.
+    link("2-night.png");
+    let night: v1::Wallpaper = phone.receive().await;
+    assert_eq!(night.name, "2-night");
+    assert!(night.r#loop.is_none());
+    phone.conn.send(&ask(&looped)).await.unwrap();
+    let error: v1::Error = phone.receive().await;
+    assert_eq!(error.code(), v1::ErrorCode::Invalid);
+    tokio::time::sleep(poll * 4).await;
+    phone.got_nothing(&daemon).await;
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(
+                event,
+                Event::TransferProgress { .. } | Event::TransferEnded { .. }
+            ),
+            "a wallpaper was announced as a transfer"
+        );
+    }
+
+    // Off: changes no longer come.
+    phone
+        .conn
+        .send(&v1::WallpaperSync { enabled: false })
+        .await
+        .unwrap();
+    phone.got_nothing(&daemon).await;
+    link("1-day.jpg");
+    tokio::time::sleep(poll * 4).await;
+    phone.got_nothing(&daemon).await;
 }
 
 #[tokio::test]
