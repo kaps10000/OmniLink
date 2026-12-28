@@ -91,7 +91,10 @@ systemctl --user restart omnilink.service
 
 if command -v omarchy-shell >/dev/null 2>&1; then
     mkdir -p "$(dirname "$PLUGIN")"
-    ln -sfn "$ROOT/desktop/integrations/omarchy" "$PLUGIN"
+    # A real folder there is the same widget from Omarchy's plugin marketplace:
+    # it stays, and `omarchy plugin update` keeps it current.
+    [ -d "$PLUGIN" ] && [ ! -L "$PLUGIN" ] ||
+        ln -sfn "$ROOT/desktop/integrations/omarchy" "$PLUGIN"
     omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
     omarchy plugin list 2>/dev/null | grep -q '^omnilink.phone  *enabled' ||
         omarchy plugin enable omnilink.phone --section right --before omarchy.bluetooth >/dev/null 2>&1 || true

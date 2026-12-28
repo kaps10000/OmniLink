@@ -9,8 +9,10 @@ import "Transfers.js" as Transfers
 
 // OmniLink phone status: OmniLink's chameleon with the battery percent (and a
 // bolt while charging) when a phone is connected, dimmed while a paired phone
-// is out of reach, hidden when the daemon is not running or nothing is
-// paired. While a phone controls this computer (remote input, 3.8) the bar
+// is out of reach, hidden when the daemon is not running. With nothing paired
+// yet, or OmniLink itself not installed (this widget can come on its own from
+// Omarchy's plugin marketplace), it is dimmed too and the popup is only the
+// next step. While a phone controls this computer (remote input, 3.8) the bar
 // shows it in the bar's active colour, as Omarchy's own remote-session and
 // microphone indicators do, with a tooltip saying which phone; this works
 // under Do Not Disturb, which files the daemon's notification away. The same
@@ -38,6 +40,9 @@ Panel {
 
   property var status: ({})
   readonly property string kind: status["class"] || "stopped"
+  readonly property bool missing: kind === "missing"
+  // Nothing to show yet: the popup is one step instead of a phone.
+  readonly property bool fresh: missing || kind === "unpaired"
   readonly property bool charging: kind === "charging"
   readonly property string percentText: status.percentage === undefined
     ? "" : (charging ? "\u{f140b}" : "") + status.percentage + "%"
@@ -113,6 +118,11 @@ Panel {
     root.close()
   }
 
+  function install() {
+    Quickshell.execDetached(["xdg-open", "https://github.com/slixx2000/OmniLink#install"])
+    root.close()
+  }
+
   function startLink() {
     if (!connected) return
     linking = true
@@ -159,7 +169,8 @@ Panel {
   }
 
   function activateCursor() {
-    if (actionIndex === 0) pair()
+    if (missing) install()
+    else if (actionIndex === 0) pair()
     else if (actionIndex === 1) startLink()
     else if (actionIndex === 2) sendScreenshot()
     else ring()
@@ -177,7 +188,7 @@ Panel {
 
   Process {
     id: statusProc
-    command: ["omnilinkd", "status"]
+    command: ["sh", "-c", "command -v omnilinkd >/dev/null || { echo '{\"class\":\"missing\"}'; exit; }; exec omnilinkd status"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -275,7 +286,7 @@ Panel {
     onTriggered: root.refresh()
   }
 
-  visible: kind === "connected" || kind === "charging" || kind === "disconnected"
+  visible: kind !== "stopped"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -291,7 +302,7 @@ Panel {
     readonly property bool vertical: root.bar && root.bar.vertical
     fixedWidth: vertical ? -1 : barContent.width + Style.bar.iconSlot - Style.bar.iconSize
     fixedHeight: vertical ? Style.bar.iconSlot : -1
-    dimmed: root.kind === "disconnected"
+    dimmed: root.kind === "disconnected" || root.fresh
     active: root.activeText !== ""
     tooltipText: root.activeText
     onPressed: function(buttonCode) {
@@ -372,7 +383,7 @@ Panel {
         if (!root.cursorActive) { root.cursorActive = true; return }
         // Two by two: left/right step one, up/down a row.
         var delta = dx !== 0 ? dx : dy * 2
-        root.actionIndex = Math.max(0, Math.min(3, root.actionIndex + delta))
+        root.actionIndex = Math.max(0, Math.min(root.fresh ? 0 : 3, root.actionIndex + delta))
       }
       onActivateRequested: if (root.cursorActive) root.activateCursor()
       onCloseRequested: root.close()
@@ -388,8 +399,8 @@ Panel {
         // ---------- State: the phone, its connection, its battery ----------
         PanelHero {
           width: parent.width
-          title: root.phone ? root.phone.name : "No phone"
-          meta: root.stateText(root.phone)
+          title: root.phone ? root.phone.name : "OmniLink"
+          meta: root.missing ? "Not installed on this computer" : root.fresh ? "No phone paired yet" : root.stateText(root.phone)
           foreground: root.foreground
           fontFamily: root.fontFamily
           iconOpacity: root.connected ? 1.0 : 0.45
@@ -435,7 +446,21 @@ Panel {
           wrapMode: Text.WordWrap
         }
 
+        Text {
+          textFormat: Text.PlainText
+          visible: root.fresh
+          width: parent.width
+          text: root.missing
+            ? "This widget shows a phone linked by OmniLink, a free app for the phone and this computer. Install both, and it wakes up by itself."
+            : "Open OmniLink on the phone, then pair it here by comparing a 6-digit code."
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
+        }
+
         Column {
+          visible: !root.fresh
           width: parent.width
           spacing: Style.spacing.labelGap
 
@@ -478,8 +503,18 @@ Panel {
         }
 
         // ---------- Actions ----------
+        Action {
+          visible: root.fresh
+          width: parent.width
+          index: 0
+          icon: root.missing ? "send-link" : "pair"
+          label: root.missing ? "Get OmniLink" : "Pair a phone"
+          onClicked: root.missing ? root.install() : root.pair()
+        }
+
         Grid {
           id: actionRow
+          visible: !root.fresh
           width: parent.width
           columns: 2
           spacing: Style.space(6)
