@@ -2,10 +2,20 @@
 
 OmniLink follows [semantic versioning](https://semver.org/). Between releases, every change on `main` ships in the daily `nightly` pre-release.
 
-## Unreleased
+## 0.3.0 (2026-12-28)
+
+Works with phones and computers on 0.1.0 and 0.2.0: the protocol version is unchanged, and each side turns off what the other does not have yet.
 
 ### New
-- Living wallpaper: the computer's Omarchy wallpaper on the phone, moving if it moves there, behind the app and as Android's live wallpaper. Opt-in per computer.
+- Living wallpaper: the computer's Omarchy wallpaper on the phone, moving if it moves there, behind the app and as Android's live wallpaper for the home and lock screen. It changes with the computer's. Opt-in per computer, over Wi-Fi only.
+- Agent alerts: the phone tells you when a coding agent running in [Herdr](https://herdr.dev) is blocked or has finished, and lists the agents. Opt-in per computer; choose which alerts, the shortest run and the projects to mute.
+- Phone notifications the computer missed while the phone was away are sent when it is back, and those that arrived behind a locked screen show in full after unlocking.
+
+### Fixed
+- The connection no longer drops every time the phone sleeps. A phone that goes out of range is noticed up to a minute later than before, so the presence lock can lock that much later too.
+- Turning on Photos could send photos taken before it was on.
+- Away from home the phone no longer wakes its mobile radio to look for the computer.
+- Forwarding a chat notification on Android 10 could fail.
 
 ## 0.2.0 (2026-12-21)
 
