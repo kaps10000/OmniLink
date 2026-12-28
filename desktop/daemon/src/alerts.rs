@@ -76,7 +76,7 @@ pub enum State {
     /// Idle, not looked at yet.
     Done,
     Idle,
-    /// The source cannot tell; never an alert.
+    /// The source cannot tell; what was known before stands.
     Unknown,
 }
 
@@ -116,7 +116,8 @@ struct Agent {
     /// The last one that was not `Unknown`: losing sight of an agent for a
     /// moment does not hide what it did.
     known: State,
-    /// `latest` once it has lasted; what the phones are told.
+    /// `latest` once it has lasted, but never back to `Unknown`; what the
+    /// phones are told.
     settled: State,
     /// `None` if it already was in that state when we first looked.
     settled_at: Option<Instant>,
@@ -181,7 +182,7 @@ impl Rules {
     /// Settles every state that has lasted long enough.
     fn settle(&mut self, now: Instant) {
         for agent in self.sources.values_mut().flat_map(BTreeMap::values_mut) {
-            if agent.latest != agent.settled && now >= agent.latest_at + self.settle {
+            if agent.unsettled() && now >= agent.latest_at + self.settle {
                 agent.settle();
             }
         }
@@ -191,7 +192,7 @@ impl Rules {
     fn deadline(&self) -> Option<Instant> {
         let agents = self.sources.values().flat_map(BTreeMap::values);
         agents
-            .filter(|agent| agent.latest != agent.settled)
+            .filter(|agent| agent.unsettled())
             .map(|agent| agent.latest_at + self.settle)
             .min()
     }
@@ -221,6 +222,12 @@ impl Rules {
 }
 
 impl Agent {
+    /// `Unknown` never replaces a known state: an alert that left the list and
+    /// came back would sound again, as the phone forgets the ones not in it.
+    fn unsettled(&self) -> bool {
+        self.latest != self.settled && self.latest != State::Unknown
+    }
+
     fn see(&mut self, state: State, now: Instant) {
         if state == self.latest {
             return;
@@ -559,6 +566,38 @@ mod tests {
         // It was working when last seen.
         clock.at(100, &[("a", Done)]);
         assert_eq!(clock.alert("a", 103).unwrap().2, 30);
+    }
+
+    #[test]
+    fn unknown_does_not_repeat_finished() {
+        let mut clock = Clock::new(&[("a", Idle)]);
+        clock.at(10, &[("a", Working)]);
+        clock.at(30, &[("a", Done)]);
+        let first = clock.alert("a", 33);
+        assert!(first.is_some());
+        clock.at(40, &[("a", Unknown)]);
+        // It stays in the list: the phone forgets an alert that leaves it.
+        assert_eq!(clock.alert("a", 49), first);
+        clock.at(50, &[("a", Done)]);
+        assert_eq!(clock.alert("a", 53), first);
+    }
+
+    #[test]
+    fn unknown_does_not_repeat_blocked() {
+        let mut clock = Clock::new(&[("a", Working), ("there", Blocked)]);
+        clock.at(10, &[("a", Blocked), ("there", Blocked)]);
+        let first = clock.alert("a", 13);
+        assert!(first.is_some());
+        clock.at(20, &[("a", Unknown), ("there", Unknown)]);
+        assert_eq!(clock.alert("a", 29), first);
+        clock.at(30, &[("a", Blocked), ("there", Blocked)]);
+        assert_eq!(clock.alert("a", 33), first);
+        // Nor does it make news of what was there already.
+        assert_eq!(clock.alert("there", 33), None);
+        // Resuming still ends it.
+        clock.at(40, &[("a", Unknown)]);
+        clock.at(50, &[("a", Working)]);
+        assert_eq!(clock.alert("a", 53), None);
     }
 
     #[test]
