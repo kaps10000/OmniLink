@@ -1286,6 +1286,59 @@ cloud one. Outside Hyprland, 7.1 needs a compositor that can create a
 virtual output (GNOME and KDE through the ScreenCast portal's virtual
 monitor source).
 
+**Phase 8 --- living wallpaper, motion and the iPhone**
+
+  ---------------------------------------------------------------------------
+  \#    Feature                   Omarchy hook                  Status
+  ----- ------------------------- ----------------------------- -------------
+  8.1   Living wallpaper: the     `current/background`, the     picked
+        phone shows the           theme's `backgrounds/loops/`;
+        computer's current        `ffmpeg` makes the portrait
+        wallpaper, moving where   copy
+        the theme's does, in
+        portrait: behind the
+        app's screens and as
+        Android's live wallpaper
+        (picked by the user
+        2026-12-28)
+
+  8.2   One motion system: the    The theme switch, followed at picked
+        same timings and springs  once instead of by polling;
+        in the phone app, the     `Style` in the bar widget
+        desktop app and the bar
+        widget; a theme change
+        runs from the desktop to
+        the phone as one wave;
+        the wallpaper reacts to
+        touch, files and
+        connections (picked by
+        the user 2026-12-28)
+
+  8.3   iPhone app: SwiftUI over  None; the same daemon and     picked
+        the Rust client           protocol
+        (`client.rs`,
+        `pairing.rs`, `olp`)
+        through UniFFI. First a
+        spike: pair and ping from
+        a real iPhone (picked by
+        the user 2026-12-28)
+
+  8.4   iPhone notifications over BlueZ on the computer; the    picked
+        Bluetooth: the computer   notifications of 3.1
+        reads them itself
+        (Apple's ANCS), even with
+        the app closed (picked by
+        the user 2026-12-28)
+  ---------------------------------------------------------------------------
+
+Order: 8.1, the 8.3 spike, 8.2, then the rest of 8.3 and 8.4.
+
+8.1 is off until the user turns it on, per computer, and sends the
+computer's own wallpaper file: OmniLink ships no theme's art. 8.3 cannot do
+what iOS does not allow: a connection that lives on in the background,
+sending SMS unasked, reading other apps' notifications (hence 8.4), or
+setting a live wallpaper.
+
 ### 20.4 How each feature is built
 
 One feature at a time. A feature is `done` only when all of these hold,
