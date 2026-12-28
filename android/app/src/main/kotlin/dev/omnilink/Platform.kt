@@ -60,6 +60,7 @@ data class PairedDevice(
     val sendSms: Boolean = false,
     val computerStatus: Boolean = false,
     val agentAlerts: Boolean = false,
+    val wallpaper: Boolean = false,
 )
 
 /**
@@ -90,6 +91,7 @@ class PrefsTrustStore(private val prefs: SharedPreferences) : TrustStore {
     fun setSendSms(deviceId: String, enabled: Boolean) = set(deviceId, "sms", enabled)
     fun setComputerStatus(deviceId: String, enabled: Boolean) = set(deviceId, "computer", enabled)
     fun setAgentAlerts(deviceId: String, enabled: Boolean) = set(deviceId, "alerts", enabled)
+    fun setWallpaper(deviceId: String, enabled: Boolean) = set(deviceId, "wallpaper", enabled)
 
     fun address(deviceId: String): InetSocketAddress? =
         list().firstOrNull { it.id == deviceId && it.host != null }
@@ -101,7 +103,7 @@ class PrefsTrustStore(private val prefs: SharedPreferences) : TrustStore {
             id, json.optString("name"), json.optString("host").ifEmpty { null }, json.optInt("port"),
             json.optBoolean("clipboard"), json.optBoolean("notifications"), json.optBoolean("media"),
             json.optBoolean("calls"), json.optBoolean("agents"), json.optBoolean("photos"), json.optBoolean("browse"), json.optBoolean("sms"),
-            json.optBoolean("computer"), json.optBoolean("alerts"),
+            json.optBoolean("computer"), json.optBoolean("alerts"), json.optBoolean("wallpaper"),
         )
     }
 

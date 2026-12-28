@@ -46,6 +46,14 @@ data class Palette(
 ) {
     val light get() = ink.luminance() > 0.4f
 
+    /** What a picture behind the text must be toned to: the palest grey (darkest, on a light theme) all texts read on. */
+    fun veil(): Veil {
+        val texts = listOf(paper, mint, dim, amber, coral, cream)
+        val greys = if (light) 0..255 else 255 downTo 0
+        val limit = greys.firstOrNull { g -> texts.all { contrast(it, Color(g, g, g)) >= 4.5f } }
+        return Veil((limit ?: if (light) 255 else 0) / 255f, light, ink)
+    }
+
     companion object {
         val Default = Palette(
             // "Graphite" (picked 2026-12-10): neutral greys, so the mint is the only colour on screen.
@@ -124,6 +132,15 @@ data class Palette(
             return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
         }
     }
+}
+
+/**
+ * Keeps a picture behind text readable: on a dark theme no colour channel goes over [limit], on a [light] one none
+ * under it. [ink] is what it fades in from.
+ */
+data class Veil(val limit: Float, val light: Boolean, val ink: Color) {
+    /** How far a channel may go from black, or from white on a light theme. */
+    val room get() = if (light) 1 - limit else limit
 }
 
 /** The palette in use; [dev.omnilink.OmniLinkApp] swaps it when the followed theme changes. Compose state, so the UI redraws. */

@@ -90,6 +90,8 @@ data class Progress(
     val bytes: Long = 0,
     /** Null while the transfer runs. */
     val outcome: Outcome? = null,
+    /** The computer's wallpaper (feature 8.1), not a file of the user's. */
+    val wallpaper: Boolean = false,
 )
 
 /** Writing failed on this side (storage), as opposed to the connection failing. */
@@ -243,7 +245,7 @@ class Transfers(
     private suspend fun receive(record: Incoming, previous: Incoming?, requestId: String) {
         val offer = record.offer
         val id = offer.transferId
-        val progress = Progress(id, safeName(offer.name), incoming = true, size = offer.size)
+        val progress = Progress(id, safeName(offer.name), incoming = true, size = offer.size, wallpaper = offer.wallpaper)
         try {
             // An offer again for a transfer this side holds part of: resume it if it is the same file.
             record.partial = previous?.partial
@@ -326,7 +328,7 @@ class Transfers(
         record.partial?.let { runCatching { it.discard() } }
         val reason = "Could not save the file: ${e.message ?: e.javaClass.simpleName}"
         finish(id, ok = false, reason)
-        report(Progress(id, safeName(record.offer.name), incoming = true, size = record.offer.size, outcome = Outcome.Failed(reason)))
+        report(Progress(id, safeName(record.offer.name), incoming = true, size = record.offer.size, outcome = Outcome.Failed(reason), wallpaper = record.offer.wallpaper))
     }
 
     private suspend fun finish(id: String, ok: Boolean, error: String) {

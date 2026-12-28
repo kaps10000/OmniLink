@@ -91,6 +91,7 @@ class OmniLinkApp : Application() {
     val workspaces = Workspaces(this)
     val agents = Agents(this)
     val computer = Computer(this)
+    val wallpapers = Wallpapers(this)
     val agentTasks = AgentTasks(this)
     val agentAlerts = AgentAlerts(this)
 
@@ -290,6 +291,12 @@ class OmniLinkApp : Application() {
         if (!enabled) computer.forget(deviceId)
     }
 
+    fun setWallpaper(deviceId: String, enabled: Boolean) {
+        trust.setWallpaper(deviceId, enabled)
+        paired.value = trust.list()
+        if (!enabled) wallpapers.forget(deviceId)
+    }
+
     fun setAgentUsage(deviceId: String, enabled: Boolean) {
         trust.setAgentUsage(deviceId, enabled)
         paired.value = trust.list()
@@ -308,6 +315,7 @@ class OmniLinkApp : Application() {
         agentTasks.forget(deviceId)
         agentAlerts.forget(deviceId)
         computer.forget(deviceId)
+        wallpapers.forget(deviceId)
         media.forget(deviceId)
         find.forget(deviceId)
         trust.revoke(deviceId)

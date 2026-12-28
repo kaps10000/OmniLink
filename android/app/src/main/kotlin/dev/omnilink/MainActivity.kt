@@ -166,7 +166,10 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(bars, bars)
             }
             OmniLinkTheme {
-                Surface(Modifier.fillMaxSize()) { App(app, requested) }
+                val scene by app.wallpapers.scene.collectAsState()
+                // Its own surface, under this window's; the screens draw over it.
+                scene?.let { WallpaperBackground(it) }
+                Surface(Modifier.fillMaxSize(), color = if (scene == null) Ink else Color.Transparent, contentColor = Paper) { App(app, requested) }
             }
         }
     }
@@ -425,6 +428,10 @@ private fun HomeScreen(
                 SectionLabel("computers")
                 paired.forEach { device -> DeviceCard(device, states[device.id]) { onOpen(device.id) } }
                 TransferList(app)
+                val offered by app.wallpapers.offered.collectAsState()
+                val themes by app.desktopThemes.collectAsState()
+                val themed = paired.find { states[it.id] is LinkState.Connected && themes[it.id]?.name?.isNotEmpty() == true }
+                if (!offered && themed != null && paired.none { it.wallpaper }) WallpaperOffer(app, themed)
                 QuickActions(app, paired, states, onRoute)
             }
         }

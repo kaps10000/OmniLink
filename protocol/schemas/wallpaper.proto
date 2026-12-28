@@ -1,0 +1,50 @@
+syntax = "proto3";
+
+package olp.v1;
+
+option java_package = "dev.omnilink.protocol.v1";
+option java_multiple_files = true;
+
+// Feature 8.1: the phone shows the computer's current wallpaper.
+//
+//   1. The phone sends WallpaperSync{enabled: true} on a session. Off on
+//      every new session until then.
+//   2. The desktop answers with Wallpaper, and sends it again whenever the
+//      wallpaper changes. It only describes the files.
+//   3. The phone asks for a file it does not have with WallpaperRequest,
+//      when it wants to (it waits for Wi-Fi). The desktop answers with an
+//      ordinary FileOffer marked `wallpaper` (files.proto).
+//
+// The desktop sends its original files; fitting them to the phone's screen
+// is the phone's job.
+
+// Phone -> desktop.
+message WallpaperSync {
+  bool enabled = 1;
+}
+
+// Desktop -> phone. Without a still and a loop there is no wallpaper to
+// show (not Omarchy, a plain colour, or a kind of file phones cannot show).
+message Wallpaper {
+  // The theme's name, e.g. "koi-pond"; may be empty.
+  string theme = 1;
+  // The wallpaper's file name without its extension, e.g. "2-koi-pond-night".
+  string name = 2;
+  // The picture; absent if the wallpaper is a video of its own.
+  WallpaperFile still = 3;
+  // A seamless video of it; absent if it does not move.
+  WallpaperFile loop = 4;
+}
+
+message WallpaperFile {
+  // SHA-256 of the file, which names it in WallpaperRequest and FileOffer.
+  bytes sha256 = 1;
+  uint64 size = 2;
+  string mime_type = 3;
+}
+
+// Phone -> desktop. Only for a file of the current Wallpaper; anything else
+// gets Error{INVALID}.
+message WallpaperRequest {
+  bytes sha256 = 1;
+}

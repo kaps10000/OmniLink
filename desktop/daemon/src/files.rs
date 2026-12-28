@@ -22,6 +22,9 @@
 //! (`photo_theme`, `Desktop::apply_photo_theme`) before `FileDone`, and is
 //! deleted.
 //!
+//! The phone also asks for the wallpaper's files (`send_wallpaper`, feature
+//! 8.1); nothing announces those.
+//!
 //! Desktop → phone: D-Bus `SendFile` and `SendScreenshot` (`send`). Both
 //! directions emit `Event::TransferProgress` (about 4 a second) and
 //! `Event::TransferEnded`.
@@ -119,6 +122,9 @@ struct Transfer {
     sha256: Vec<u8>,
     /// Incoming photo to make the theme from (feature 7.4): its colours.
     theme: Option<Vec<String>>,
+    /// Outgoing wallpaper the phone asked for (feature 8.1): not a transfer
+    /// of the user's, so no events announce it.
+    wallpaper: bool,
     stage: Stage,
     /// New with every stage, so a timer or task from an earlier one does
     /// nothing.
@@ -247,6 +253,7 @@ pub async fn offered(
         size: offer.size,
         sha256: offer.sha256,
         theme,
+        wallpaper: false,
         stage: Stage::Accepted(0),
         token,
     };
@@ -515,12 +522,14 @@ fn end(daemon: &Daemon, key: &Key, token: Option<u64>, ok: bool, error: &str) ->
         true => info!(peer = %key.0, transfer = %key.1, "transfer done"),
         false => info!(peer = %key.0, transfer = %key.1, "transfer failed: {error}"),
     }
-    daemon.emit(Event::TransferEnded {
-        transfer_id: key.1.clone(),
-        device_id: key.0.clone(),
-        ok,
-        error: error.into(),
-    });
+    if !transfer.wallpaper {
+        daemon.emit(Event::TransferEnded {
+            transfer_id: key.1.clone(),
+            device_id: key.0.clone(),
+            ok,
+            error: error.into(),
+        });
+    }
     true
 }
 
@@ -624,12 +633,13 @@ where
                     t.size,
                     t.sha256.clone(),
                     t.token,
+                    t.wallpaper,
                 ))
             }
             _ => None,
         }
     };
-    let Some((incoming, path, size, sha256, token)) = started else {
+    let Some((incoming, path, size, sha256, token, quiet)) = started else {
         return warn!(peer = %device, transfer = %key.1, "data connection for no accepted transfer; closed");
     };
     debug!(peer = %device, transfer = %key.1, offset = open.offset, "data connection open");
@@ -638,6 +648,7 @@ where
         key: &key,
         token,
         size,
+        quiet,
     };
     if incoming {
         let outcome = run.receive(&path, open.offset, &mut stream, stopped).await;
@@ -664,6 +675,8 @@ struct Run<'a> {
     key: &'a Key,
     token: u64,
     size: u64,
+    /// No progress events; see `Transfer::wallpaper`.
+    quiet: bool,
 }
 
 impl Run<'_> {
@@ -876,6 +889,9 @@ impl<'a> Progress<'a> {
             end(daemon, key, None, false, "the device was unpaired");
             return false;
         }
+        if self.run.quiet {
+            return true;
+        }
         daemon.emit(Event::TransferProgress {
             transfer_id: key.1.clone(),
             device_id: key.0.clone(),
@@ -902,7 +918,7 @@ fn hash_prefix(file: &mut File, len: u64, hasher: &mut Sha256) -> io::Result<()>
     Ok(())
 }
 
-struct HashWriter<'a>(&'a mut Sha256);
+pub(crate) struct HashWriter<'a>(pub(crate) &'a mut Sha256);
 
 impl Write for HashWriter<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -1169,6 +1185,28 @@ pub(crate) fn uuid() -> String {
 /// transfer id at once; the file is hashed, offered, and sent in the
 /// background, and the result comes as `Event::TransferEnded`.
 pub async fn send(daemon: &Arc<Daemon>, device: &str, path: &Path) -> Result<String> {
+    start(daemon, device, path, false)
+}
+
+/// Sends a wallpaper file the phone asked for (feature 8.1), in place of an
+/// earlier send of the same file that may be stuck on a lost connection.
+pub fn send_wallpaper(daemon: &Arc<Daemon>, device: &str, path: &Path) -> Result<()> {
+    let earlier: Vec<Key> = daemon
+        .files
+        .active
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(key, t)| key.0 == device && t.wallpaper && t.path == path)
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in earlier {
+        end(daemon, &key, None, false, "asked for again");
+    }
+    start(daemon, device, path, true).map(drop)
+}
+
+fn start(daemon: &Arc<Daemon>, device: &str, path: &Path, wallpaper: bool) -> Result<String> {
     ensure!(
         daemon.connected().contains_key(device),
         "device {device} is not connected"
@@ -1197,6 +1235,7 @@ pub async fn send(daemon: &Arc<Daemon>, device: &str, path: &Path) -> Result<Str
         size: 0,
         sha256: Vec::new(),
         theme: None,
+        wallpaper,
         stage: Stage::Hashing,
         token,
     };
@@ -1261,6 +1300,7 @@ async fn offer(daemon: Arc<Daemon>, key: Key, token: u64, file: File) {
             mime_type: String::new(),
             photo: false,
             theme: None,
+            wallpaper: t.wallpaper,
         };
         let envelope = wire::pack(&daemon.identity.device_id, "", &offer);
         // Offered before it is queued, so even an instant answer finds it.

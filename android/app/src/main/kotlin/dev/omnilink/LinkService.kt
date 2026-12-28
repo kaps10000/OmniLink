@@ -118,6 +118,7 @@ class LinkService : Service() {
             app.workspaces.attach(id, link)
             app.agents.attach(id, link)
             app.computer.attach(id, link)
+            app.wallpapers.attach(id, link)
             app.agentTasks.attach(id, link)
             app.agentAlerts.attach(id, link)
             // In this service's scope, so a transfer outlives the screen that started it.

@@ -2,6 +2,11 @@
 
 OmniLink follows [semantic versioning](https://semver.org/). Between releases, every change on `main` ships in the daily `nightly` pre-release.
 
+## Unreleased
+
+### New
+- Living wallpaper: the computer's Omarchy wallpaper on the phone, moving if it moves there, behind the app and as Android's live wallpaper. Opt-in per computer.
+
 ## 0.2.0 (2026-12-21)
 
 Works with phones and computers on 0.1.0: the protocol version is unchanged, and each side turns off what the other does not have yet.

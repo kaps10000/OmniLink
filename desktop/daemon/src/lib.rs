@@ -36,6 +36,7 @@ pub mod status;
 pub mod tasks;
 pub mod theme;
 pub mod tls;
+pub mod wallpaper;
 pub mod wire;
 pub mod workspaces;
 
