@@ -9,6 +9,9 @@
 // without a signal; one this quiet (ms) is not shown.
 var QUIET = 10000
 
+// At most this many are followed at once, whatever the monitor prints.
+var MOST = 32
+
 // The transfers after `line`, or null if it is not about a transfer.
 function apply(line, transfers, now) {
   var progress = /Daemon1\.TransferProgress \((.*), uint64 (\d+), uint64 (\d+)\)$/.exec(line)
@@ -17,7 +20,8 @@ function apply(line, transfers, now) {
   var next = {}
   for (var key in transfers)
     if (!ended || ended[1].indexOf(key + ", ") !== 0) next[key] = transfers[key]
-  if (progress) next[progress[1]] = { done: Number(progress[2]), total: Number(progress[3]), at: now }
+  if (progress && (progress[1] in next || Object.keys(next).length < MOST))
+    next[progress[1]] = { done: Number(progress[2]), total: Number(progress[3]), at: now }
   return next
 }
 

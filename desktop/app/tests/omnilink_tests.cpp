@@ -364,6 +364,9 @@ private slots:
             check(sum(live(all, 11999)) !== null && sum(live(all, 12000)) === null, "quiet")
             s = line("TransferProgress ('b', 'p', uint64 0, uint64 0)", 2000)
             check(sum({ b: { done: 0, total: 0 } }).fraction === 1, "empty file")
+            for (var i = 0; i < 100; i++) s = line("TransferProgress ('n" + i + "', 'p', uint64 1, uint64 2)", 3000)
+            check(s.count === MOST, "no more than MOST")
+            check(line("TransferProgress ('n0', 'p', uint64 2, uint64 2)", 3000).done === s.done + 1, "a known one still moves")
             check(describe({ fraction: 0.999, total: 1234567 }) === "99% of 1.2 MB", "size")
             check(describe({ fraction: 1, total: 999999 }) === "100% of 1.0 MB", "rounding")
             "ok"

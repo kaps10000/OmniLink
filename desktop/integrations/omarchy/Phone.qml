@@ -107,6 +107,15 @@ Panel {
     else statusProc.running = true
   }
 
+  // The shell keeps whatever a helper prints in memory, and a button waits for
+  // its helper, so both have a limit: `bytes` of output (stdout for status,
+  // the error for an action) and `seconds` to finish. SIGINT first, on which
+  // omnilinkd cancels the transfer it waits for, then SIGKILL.
+  function limited(seconds, bytes, output, command) {
+    var pipe = output === "stdout" ? "2>/dev/null | head -c " + bytes : "2>&1 >/dev/null | head -c " + bytes + " >&2"
+    return ["bash", "-o", "pipefail", "-c", "timeout -s INT -k 2 " + seconds + " \"$@\" " + pipe, "bash"].concat(command)
+  }
+
   function stateText(p) {
     if (!p) return ""
     if (!p.connected) return "Not connected"
@@ -138,7 +147,7 @@ Panel {
   function sendLink(url) {
     url = String(url || "").trim()
     if (url === "" || !connected || sendProc.running) return
-    sendProc.command = ["omnilinkd", "send-link", url, phone.id]
+    sendProc.command = limited(15, 4096, "stderr", ["omnilinkd", "send-link", url, phone.id])
     sendProc.running = true
   }
 
@@ -147,7 +156,7 @@ Panel {
     linking = false
     linkFailed = false
     linkResult = "Sending the last screenshot…"
-    shotProc.command = ["omnilinkd", "send-screenshot", phone.id]
+    shotProc.command = limited(120, 4096, "stderr", ["omnilinkd", "send-screenshot", phone.id])
     shotProc.running = true
   }
 
@@ -156,7 +165,7 @@ Panel {
   function ring() {
     if (!connected || ringProc.running) return
     linking = false
-    ringProc.command = ["omnilinkd", "ring", phone.id]
+    ringProc.command = limited(15, 4096, "stderr", ["omnilinkd", "ring", phone.id])
     ringProc.running = true
   }
 
@@ -188,7 +197,7 @@ Panel {
 
   Process {
     id: statusProc
-    command: ["sh", "-c", "command -v omnilinkd >/dev/null || { echo '{\"class\":\"missing\"}'; exit; }; exec omnilinkd status"]
+    command: root.limited(10, 65536, "stdout", ["sh", "-c", "command -v omnilinkd >/dev/null || { echo '{\"class\":\"missing\"}'; exit; }; exec omnilinkd status"])
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -241,7 +250,10 @@ Panel {
 
   Process {
     id: monitor
-    command: ["gdbus", "monitor", "--session", "--dest", "dev.omnilink.Daemon"]
+    // Runs as long as the widget, so only its lines are limited: SplitParser
+    // holds a line until it ends. gdbus stays the process the shell stops, and
+    // cut ends with it.
+    command: ["bash", "-c", "exec gdbus monitor --session --dest dev.omnilink.Daemon > >(exec stdbuf -oL cut -b -4096)"]
     running: true
     stdout: SplitParser {
       onRead: function(line) {
