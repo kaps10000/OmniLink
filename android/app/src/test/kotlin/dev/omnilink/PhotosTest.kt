@@ -34,4 +34,25 @@ class PhotosTest {
         assertEquals(true, fits(0, 20_000))
         assertEquals(false, fits(900 * 1024 - 10, 20_000))
     }
+
+    /** Screenshots to the clipboard: only the newest, only if fresh, and only from a Screenshots folder. */
+    @Test
+    fun sendsOnlyTheNewestFreshScreenshot() {
+        val now = 10_000L
+        val images = listOf(
+            Image(20, "DCIM/Screenshots/", now - 30),
+            Image(21, "DCIM/Camera/", now - 5),
+            Image(22, "Pictures/Screenshots/", now - 3),
+            Image(23, "Download/", now - 1),
+        )
+        assertEquals(22L, screenshotToSend(images, mark = 19, now = now))
+        // Seen already.
+        assertEquals(null, screenshotToSend(images, mark = 22, now = now))
+        // Taken long ago (a computer that was away): marked, not sent.
+        assertEquals(null, screenshotToSend(listOf(Image(30, "DCIM/Screenshots/", now - SCREENSHOT_FRESH - 1)), mark = 0, now = now))
+        assertEquals(true, isScreenshot("DCIM/Screenshots/"))
+        assertEquals(true, isScreenshot("Pictures/Screenshots/"))
+        assertEquals(false, isScreenshot("DCIM/Camera/"))
+        assertEquals(false, isScreenshot("Pictures/ScreenshotsOld/"))
+    }
 }

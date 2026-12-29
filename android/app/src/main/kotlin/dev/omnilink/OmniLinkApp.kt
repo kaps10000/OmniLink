@@ -275,6 +275,13 @@ class OmniLinkApp : Application() {
         paired.value = trust.list()
     }
 
+    fun setScreenshotsToClipboard(deviceId: String, enabled: Boolean) {
+        // Only screenshots taken from now on.
+        if (enabled) photos.startScreenshotsFromNow(deviceId)
+        trust.setScreenshotsToClipboard(deviceId, enabled)
+        paired.value = trust.list()
+    }
+
     fun setBrowsePhotos(deviceId: String, enabled: Boolean) {
         trust.setBrowsePhotos(deviceId, enabled)
         paired.value = trust.list()

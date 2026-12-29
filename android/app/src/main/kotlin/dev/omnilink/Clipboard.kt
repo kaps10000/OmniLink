@@ -121,22 +121,46 @@ class Clipboard(private val app: OmniLinkApp) {
         val states = app.linkStates.value
         val targets = app.paired.value.filter { it.clipboardSync && states[it.id] is LinkState.Connected }
         if (targets.isEmpty()) return app.toast("No computer with clipboard sync is connected")
+        val file = try {
+            copyImage(uri, mimeType)
+        } catch (e: Exception) {
+            return app.toast(e.message ?: "Could not read the image")
+        }
+        val started = app.files.sendClipboardImage(file, mimeType, targets.map { it.id })
+        if (started == 0) app.toast("Could not reach ${targets.joinToString { it.name }}")
+    }
+
+    /**
+     * Sends a screenshot just taken to the clipboard of [deviceIds] (those with screenshots to the clipboard on),
+     * quietly: the transfer notification shows it. Blocking; on the photos worker.
+     */
+    fun sendScreenshot(uri: android.net.Uri, mimeType: String, deviceIds: List<String>) {
+        val file = try {
+            copyImage(uri, mimeType)
+        } catch (e: Exception) {
+            Log.w("OmniLink", "screenshot not sent: ${e.message}")
+            return
+        }
+        app.files.sendClipboardImage(file, mimeType, deviceIds)
+    }
+
+    /** Copies the image at [uri] into the cache, replacing the last one copied; throws with a message to show. */
+    private fun copyImage(uri: android.net.Uri, mimeType: String): File {
         val ext = when (mimeType) { "image/jpeg" -> "jpg"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "png" }
         imageDir.listFiles()?.filter { it.name.startsWith("copied-") }?.forEach { it.delete() }
         val file = File(imageDir, "copied-${System.currentTimeMillis()}.$ext")
         try {
             val input = app.contentResolver.openInputStream(uri) ?: throw IOException("the image cannot be read")
             val copied = input.use { from -> FileOutputStream(file).use { to -> copyAtMost(from, to, MAX_CLIPBOARD_IMAGE + 1) } }
-            if (copied > MAX_CLIPBOARD_IMAGE) {
-                file.delete()
-                return app.toast("Not sent: the image is over 32 MiB")
-            }
+            if (copied > MAX_CLIPBOARD_IMAGE) throw IOException("Not sent: the image is over 32 MiB")
+        } catch (e: IOException) {
+            file.delete()
+            throw e
         } catch (e: Exception) {
             file.delete()
-            return app.toast("Could not read the image: ${e.message}")
+            throw IOException("Could not read the image: ${e.message}", e)
         }
-        val started = app.files.sendClipboardImage(file, mimeType, targets.map { it.id })
-        if (started == 0) app.toast("Could not reach ${targets.joinToString { it.name }}")
+        return file
     }
 
     /** Sends [text] to every connected desktop with clipboard sync on, reporting the outcome in a Toast. */

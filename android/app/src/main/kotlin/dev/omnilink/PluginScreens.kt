@@ -215,13 +215,16 @@ fun PluginScreen(
     // Photos need read access to the gallery: asked for when first turned on, for that computer.
     var photosFor by rememberSaveable { mutableStateOf<String?>(null) }
     var browseFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var shotsFor by rememberSaveable { mutableStateOf<String?>(null) }
     var photosAllowed by remember { mutableStateOf(app.photos.permitted()) }
     val askPhotos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         photosAllowed = granted
         photosFor?.let { if (granted) app.setSendPhotos(it, true) }
         browseFor?.let { if (granted) app.setBrowsePhotos(it, true) }
+        shotsFor?.let { if (granted) app.setScreenshotsToClipboard(it, true) }
         photosFor = null
         browseFor = null
+        shotsFor = null
     }
     Page(plugin.title, back) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -264,12 +267,35 @@ fun PluginScreen(
         }
 
         when (plugin) {
-            Plugin.CLIPBOARD -> Explain(
-                "how it works",
-                "Text a computer copies lands on this phone's clipboard. Android lets only the app in front read the " +
-                    "clipboard, so the phone sends its text when you ask: Send clipboard on the home screen or on the " +
-                    "OmniLink notification, the Send clipboard Quick Settings tile, or sharing text to Send to computer.",
-            )
+            Plugin.CLIPBOARD -> {
+                SectionLabel("screenshots go to the clipboard")
+                Rows(paired) { device ->
+                    ToggleRow(
+                        device.name, if (device.clipboardSync) null else "turn on clipboard sync first",
+                        device.screenshotsToClipboard, device.clipboardSync,
+                    ) { on ->
+                        if (on && !app.photos.permitted()) {
+                            shotsFor = device.id
+                            askPhotos.launch(app.photos.permission)
+                        } else {
+                            app.setScreenshotsToClipboard(device.id, on)
+                        }
+                    }
+                }
+                if (paired.any { it.screenshotsToClipboard } && !photosAllowed) {
+                    Text("OmniLink cannot see your screenshots, so none are sent.", color = Amber, style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { askPhotos.launch(app.photos.permission) }, shape = MaterialTheme.shapes.small) { Text("Allow access to photos") }
+                }
+                Explain(
+                    "how it works",
+                    "Text and images a computer copies land on this phone's clipboard. Android lets only the app in front " +
+                        "read the clipboard, so the phone sends what you copied when you ask: Send clipboard on the home " +
+                        "screen or on the OmniLink notification, the Send clipboard Quick Settings tile, or sharing to " +
+                        "Send to computer. Screenshots need none of that: with it on for a computer, each screenshot you " +
+                        "take goes straight to its clipboard while it is connected, ready to paste. Only one taken in the " +
+                        "last two minutes goes, so reconnecting later does not fill the clipboard with old ones.",
+                )
+            }
             Plugin.NOTIFICATIONS -> {
                 SectionLabel("notification access")
                 AccessCard(app)
