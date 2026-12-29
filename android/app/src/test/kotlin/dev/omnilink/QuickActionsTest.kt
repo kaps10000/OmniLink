@@ -23,8 +23,10 @@ class QuickActionsTest {
         assertEquals(listOf(1, 2), Tiles.rows(listOf(Tile(SEND_FILE), c(MEDIA), c(CALLS)), columns = 2).map { it.size })
     }
 
+    @Test fun newUsersSeeScreenshotsToClipboard() = assertEquals(true, Tiles.DEFAULT.any { it.action == SCREENSHOTS })
+
     @Test fun editsMoveAddResizeAndRemove() {
-        val start = Tiles.DEFAULT
+        val start = listOf(Tile(SEND_CLIPBOARD), Tile(SEND_FILE), Tile(NOTIFICATIONS), Tile(CLIPBOARD_SYNC))
         assertEquals(listOf(SEND_FILE, NOTIFICATIONS, CLIPBOARD_SYNC, SEND_CLIPBOARD), Tiles.move(start, 0, 3).map { it.action })
         assertEquals(start, Tiles.move(start, 0, 9))
         assertEquals(start + Tile(MEDIA), Tiles.add(start, MEDIA))

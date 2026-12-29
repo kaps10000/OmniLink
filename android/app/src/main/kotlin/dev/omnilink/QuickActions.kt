@@ -118,6 +118,7 @@ enum class QuickAction(
     MEDIA("media", R.drawable.ic_media_control, "Media control", TileGroup.SYNC, toggle = true),
     CALLS("calls", R.drawable.ic_pause_for_calls, "Pause for calls", TileGroup.SYNC, toggle = true),
     PHOTOS("photos", R.drawable.ic_photos, "Send photos", TileGroup.SYNC, toggle = true),
+    SCREENSHOTS("screenshots", R.drawable.ic_screenshot_clipboard, "Screenshots to clipboard", TileGroup.SYNC, toggle = true),
     USAGE("usage", R.drawable.ic_agent_usage, "Agent usage", TileGroup.INFO, sizes = TileSize.entries.toList().let { listOf(it[2], it[1], it[0]) }),
 }
 
@@ -136,6 +137,7 @@ private fun QuickAction.keywords() = when (this) {
     QuickAction.FLICK -> "transfer photo share"
     QuickAction.SEND_CLIPBOARD -> "copy paste"
     QuickAction.PHOTOS -> "pictures gallery"
+    QuickAction.SCREENSHOTS -> "screenshot capture copy paste picture image"
     QuickAction.USAGE -> "ai claude codex limits"
     else -> ""
 }
@@ -165,6 +167,7 @@ object Tiles {
     val DEFAULT = listOf(
         Tile(QuickAction.SEND_CLIPBOARD), Tile(QuickAction.SEND_FILE),
         Tile(QuickAction.NOTIFICATIONS), Tile(QuickAction.CLIPBOARD_SYNC),
+        Tile(QuickAction.SCREENSHOTS),
     )
 
     /**
@@ -358,6 +361,7 @@ private fun tileStates(app: OmniLinkApp, paired: List<PairedDevice>, states: Map
             QuickAction.WEBCAM.key -> app.camera.start(id)
             QuickAction.MICROPHONE.key -> app.microphone.start(id)
             QuickAction.PHOTOS.key -> app.setSendPhotos(id, true)
+            QuickAction.SCREENSHOTS.key -> app.setScreenshotsToClipboard(id, true)
         }
         waiting = null
     }
@@ -417,6 +421,11 @@ private fun tileStates(app: OmniLinkApp, paired: List<PairedDevice>, states: Map
                 if (on && !app.photos.permitted()) { waiting = action.key; permission.launch(app.photos.permission) }
                 else app.setSendPhotos(id, on)
             })
+            // One tap sets up everything: clipboard sync comes on with it, and access to photos is asked here.
+            QuickAction.SCREENSHOTS -> setting(device.screenshotsToClipboard, { on ->
+                if (on && !app.photos.permitted()) { waiting = action.key; permission.launch(app.photos.permission) }
+                else app.setScreenshotsToClipboard(id, on)
+            }, if (device.screenshotsToClipboard && !app.photos.permitted()) "no access" else if (device.screenshotsToClipboard) "on" else "off")
         }
     }
 }

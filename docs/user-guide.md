@@ -33,7 +33,8 @@ Nothing that shares your data is on by default. On the phone, **Plugins** lists 
 | Plugin | What it does | Where you use it |
 | --- | --- | --- |
 | Battery | The phone's battery on the computer | Omarchy bar, desktop app; a notification at 15% |
-| Clipboard sync | Copy on one, paste on the other. Passwords from password managers are skipped; nothing moves while the computer is locked | Automatic. On the phone, Android allows reading the clipboard only from the foreground: use the notification's **Send clipboard** or the quick-settings tile |
+| Clipboard sync | Copy on one, paste on the other, text and images. Passwords from password managers are skipped; nothing moves while the computer is locked | Automatic. On the phone, Android allows reading the clipboard only from the foreground: use the notification's **Send clipboard** or the quick-settings tile |
+| Screenshots to clipboard | Each screenshot you take on the phone lands on the computer's clipboard by itself, ready to paste. No copy button, no tap | One switch: the **Screenshots to clipboard** tile on the home screen (see below) |
 | File transfer | Files both ways, resumable | Phone: share menu **Send to computer**. Computer: drop a file on the phone in the desktop app, the bar popup, or `omnilinkd send-file`. Received files land in Downloads (computer) and Download/OmniLink (phone) |
 | Link sharing | Open a page on the other device | Phone: share menu **Open on computer**. Computer: the bar popup, Super+Ctrl+Alt+V, or `omnilinkd send-link` |
 | Photos | New camera photos go to Pictures/OmniLink; the computer can browse your photos (allowed per computer) | Computer: desktop app, the phone's page, **Browse photos**. Phone: allow browsing per computer on the plugin page |
@@ -49,6 +50,16 @@ Nothing that shares your data is on by default. On the phone, **Plugins** lists 
 
 On the phone's home screen, **quick actions** are tiles you arrange: tap **edit**, hold and drag to move, tap a tile to resize or remove it.
 
+### Screenshots straight to the computer's clipboard
+
+Take a screenshot on the phone, press Ctrl+V on the computer, and it is there. To set it up once:
+
+1. Pair the phone and computer (section 2) and keep them connected.
+2. On the phone's home screen, tap the **Screenshots to clipboard** tile. (Not there? Tap **edit** and add it, or open **Plugins**, **Clipboard sync** and turn the computer on under "screenshots go to the clipboard".)
+3. Allow OmniLink to see your photos when Android asks. Choose **Allow all**: with only some photos selected, new screenshots stay hidden from it.
+
+That is everything. The switch turns on clipboard sync for that computer too. You do not need the screenshot app's copy or share buttons: OmniLink notices each new screenshot as it is saved (Samsung, Pixel and most phones that save to a Screenshots folder) and sends it while the computer is connected. Only a screenshot from the last two minutes goes, so ones taken while the computer was away do not land on its clipboard later. Turn the tile off to stop.
+
 The phone app takes the computer's Omarchy theme while connected (Settings, **Match the computer's theme**).
 
 It can take the wallpaper too: turn on **Wallpaper** under Plugins (Home offers it once). The computer's wallpaper then shows behind the app, moving if the theme's does, and changes when you change it on the computer. **Set as this phone's wallpaper** puts it on Android's home and lock screen as well. Drag the preview to choose which part of a wide wallpaper shows, turn one seen from above **On its side** to fill the screen, or add **Drifting mist** to one that does not move. It comes over Wi-Fi only and holds still in battery saver.
@@ -57,6 +68,7 @@ It can take the wallpaper too: turn on **Wallpaper** under Plugins (Home offers 
 
 - **The computer is not under Nearby.** Both must be on the same network, and guest or office networks often block discovery: use **Scan QR code** or **Connect by address**. Most often it is the firewall: `sudo ufw allow 47821/tcp`.
 - **"Not connected" after it worked.** Is the service running? `systemctl --user status omnilink`; its log: `journalctl --user -u omnilink`. If the computer changed networks, the phone finds it again within a minute.
+- **A screenshot does not reach the computer's clipboard.** The tile must say **on** (not "no access": then allow access to all photos in Android's settings for OmniLink), the phone must be connected, and the computer's screen unlocked: nothing is put on a locked computer's clipboard.
 - **The phone disconnects in the background.** Some phone makers stop background apps. In Android's settings, set OmniLink's battery use to **Unrestricted**.
 - **Notifications do not arrive.** The plugin needs notification access (Android settings, Notifications, Device & app notifications, OmniLink), and the app may be in your exclusions.
 - **Touchpad says "unsupported".** Remote input needs a wlroots compositor (Hyprland, Sway). GNOME and KDE are not supported yet.

@@ -270,10 +270,7 @@ fun PluginScreen(
             Plugin.CLIPBOARD -> {
                 SectionLabel("screenshots go to the clipboard")
                 Rows(paired) { device ->
-                    ToggleRow(
-                        device.name, if (device.clipboardSync) null else "turn on clipboard sync first",
-                        device.screenshotsToClipboard, device.clipboardSync,
-                    ) { on ->
+                    ToggleRow(device.name, null, device.screenshotsToClipboard) { on ->
                         if (on && !app.photos.permitted()) {
                             shotsFor = device.id
                             askPhotos.launch(app.photos.permission)
@@ -291,9 +288,11 @@ fun PluginScreen(
                     "Text and images a computer copies land on this phone's clipboard. Android lets only the app in front " +
                         "read the clipboard, so the phone sends what you copied when you ask: Send clipboard on the home " +
                         "screen or on the OmniLink notification, the Send clipboard Quick Settings tile, or sharing to " +
-                        "Send to computer. Screenshots need none of that: with it on for a computer, each screenshot you " +
-                        "take goes straight to its clipboard while it is connected, ready to paste. Only one taken in the " +
-                        "last two minutes goes, so reconnecting later does not fill the clipboard with old ones.",
+                        "Send to computer. Screenshots need none of that: turn on a computer above (or the Screenshots to " +
+                        "clipboard tile on the home screen) and each screenshot you take goes straight to its clipboard " +
+                        "while it is connected, ready to paste. That one switch turns on clipboard sync too and asks " +
+                        "for access to photos, which is how it sees new screenshots. Only one taken in the last two " +
+                        "minutes goes, so reconnecting later does not fill the clipboard with old ones.",
                 )
             }
             Plugin.NOTIFICATIONS -> {
