@@ -1058,7 +1058,13 @@ async fn hyprctl(socket: &Path, request: &str) -> Option<String> {
 }
 
 /// Run by `wl-paste --watch` for each new selection; prints one line,
-/// `<offered types>\t<content in hex>`. wl-paste sets `CLIPBOARD_STATE` to
+/// `<offered types>\t<content in hex>`. The watch has no `--type`: with one,
+/// wl-paste runs the script only for selections offering that type, so an
+/// image copied on its own never reached the daemon. wl-paste then pipes the
+/// selection in a type of its choosing (a text type when one is offered); the
+/// content is printed only when a text type is offered, and otherwise (an
+/// image) the line carries the types alone and `image_changed` reads the
+/// image itself. wl-paste sets `CLIPBOARD_STATE` to
 /// `sensitive` for a selection offering `x-kde-passwordManagerHint`, and to
 /// `nil` for an empty one; then nothing is printed and the content is never
 /// read. The content and `CLIPBOARD_STATE` belong to the same selection; the
@@ -1069,8 +1075,12 @@ fn on_change_script() -> String {
     format!(
         r#"trap 'kill $PPID' PIPE
 [ "$CLIPBOARD_STATE" = data ] || exit 0
-printf '%s\t' "$(wl-paste --list-types | tr '\n' ' ')"
-head -c {} | od -An -v -tx1 | tr -d ' \n'
+types=$(wl-paste --list-types | tr '\n' ' ')
+printf '%s\t' "$types"
+case " $types" in
+*" text/plain"*|*" UTF8_STRING "*|*" STRING "*|*" TEXT "*) head -c {} | od -An -v -tx1 | tr -d ' \n' ;;
+*) cat >/dev/null ;;
+esac
 echo"#,
         MAX_TEXT + 1
     )
@@ -1112,7 +1122,7 @@ pub async fn watch(daemon: Arc<Daemon>) {
 async fn watch_once(daemon: &Arc<Daemon>, wayland: &str) -> Result<()> {
     let mut child = Command::new("wl-paste")
         .env("WAYLAND_DISPLAY", wayland)
-        .args(["--type", UTF8_TEXT, "--watch", "sh", "-c"])
+        .args(["--watch", "sh", "-c"])
         .arg(on_change_script())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1154,6 +1164,59 @@ fn on_path(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Runs the watch script as wl-paste would, with a fake `wl-paste` that
+    /// lists `types`, and returns the line it prints.
+    fn run_watch_script(types: &str, content: &[u8]) -> String {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!(
+            "omnilink-watch-{}-{}",
+            std::process::id(),
+            types.len()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("wl-paste");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\nprintf '{}\\n'\n", types.replace(' ', "\\n")),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(super::on_change_script())
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    dir.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env("CLIPBOARD_STATE", "data")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(content).unwrap();
+        let out = child.wait_with_output().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    // An image copied on its own must reach the daemon (the watch once had
+    // `--type text/plain;charset=utf-8`, so wl-paste never ran the script for
+    // it), with its types and no content; text still comes with its content.
+    #[test]
+    fn watch_script_reports_images_and_text() {
+        let image = run_watch_script("image/png image/bmp", b"\x89PNG\r\n");
+        assert_eq!(image, "image/png image/bmp \t\n");
+        let text = run_watch_script("text/plain;charset=utf-8 TEXT", b"hi");
+        assert_eq!(text, "text/plain;charset=utf-8 TEXT \t6869\n");
+        let plain = run_watch_script("UTF8_STRING", b"ok");
+        assert_eq!(plain, "UTF8_STRING \t6f6b\n");
+    }
     #[tokio::test]
     async fn hyprlands_socket_answers_a_request() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
