@@ -76,4 +76,14 @@ class ClipboardTest {
         assertNull(refusal("é".repeat(MAX_CLIPBOARD_BYTES / 2), sensitive = false))
         assertNotNull(refusal("é".repeat(MAX_CLIPBOARD_BYTES / 2 + 1), sensitive = false))
     }
+
+    @Test
+    fun clipboardImagesNeedSyncAKnownTypeAndASize() {
+        assertNull(imageRefusal(true, "image/png", 1024))
+        assertNull(imageRefusal(true, "image/jpeg", MAX_CLIPBOARD_IMAGE))
+        assertEquals("clipboard sync is off", imageRefusal(false, "image/png", 1024))
+        assertEquals("not an image type for the clipboard", imageRefusal(true, "image/svg+xml", 1024))
+        assertEquals("the image is over 32 MiB", imageRefusal(true, "image/png", MAX_CLIPBOARD_IMAGE + 1))
+        assertEquals("the image is over 32 MiB", imageRefusal(true, "image/png", 0))
+    }
 }

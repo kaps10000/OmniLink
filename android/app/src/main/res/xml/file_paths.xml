@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="camera" path="camera/" />
+    <!-- Images on the clipboard (feature 2.2 images), received or about to be sent. -->
+    <cache-path name="clipboard" path="clipboard/" />
 </paths>

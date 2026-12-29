@@ -55,6 +55,12 @@ message FileOffer {
   // WallpaperRequest (feature 8.1). The phone keeps it to itself, not with
   // the user's downloads, and refuses one it did not ask for.
   bool wallpaper = 8;
+  // An image copied to the clipboard (feature 2.2 images): the receiver puts
+  // it on its clipboard instead of keeping it with downloads. mime_type is
+  // one of image/png, image/jpeg, image/webp, image/gif; at most 32 MiB.
+  // Refused unless clipboard sync is on for the sender, and by the desktop
+  // while its screen is locked.
+  bool clipboard = 9;
 }
 
 // Feature 7.4: the colours the phone picked from the photo, "#rrggbb" in

@@ -80,7 +80,8 @@ class Files(private val app: OmniLinkApp) {
     private val manager get() = app.getSystemService(NotificationManager::class.java)
 
     fun attach(deviceId: String, link: Link, scope: CoroutineScope) {
-        transfers[deviceId] = Transfers(link, MediaStoreInbox(app, app.wallpapers), scope) { update(deviceId, it) }
+        val inbox = MediaStoreInbox(app, app.wallpapers) { app.clipboard.partial(deviceId, it) }
+        transfers[deviceId] = Transfers(link, inbox, scope) { update(deviceId, it) }
     }
 
     /** Connected computers: where the share menu and the Files page send. */
@@ -143,6 +144,16 @@ class Files(private val app: OmniLinkApp) {
 
     fun cancel(deviceId: String, transferId: String) = transfers[deviceId]?.cancel(transferId)
 
+    /** Sends the image in [file] to the clipboard of each of [deviceIds] that is connected (feature 2.2 images). Returns how many. */
+    fun sendClipboardImage(file: java.io.File, mimeType: String, deviceIds: List<String>): Int {
+        val connected = connected()
+        return deviceIds.filter { it in connected }.count { id ->
+            runCatching { transfers[id]?.send(ClipboardImageSource(file, mimeType)) != null }
+                .onFailure { Log.w("OmniLink", "clipboard image to ${name(id)} failed", it) }
+                .getOrDefault(false)
+        }
+    }
+
     private fun open(uri: Uri, photo: Boolean = false): FileSource {
         val resolver = app.contentResolver
         val name = runCatching {
@@ -161,6 +172,7 @@ class Files(private val app: OmniLinkApp) {
 
     private fun update(deviceId: String, p: Progress) {
         if (p.wallpaper) return app.wallpapers.progress(p)
+        if (p.clipboard) return app.clipboard.imageProgress(name(deviceId), p)
         val key = "$deviceId/${p.transferId}"
         val computer = name(deviceId)
         val outcome = p.outcome
@@ -280,6 +292,14 @@ private class ContentSource(
     override fun close() = pfd.close()
 }
 
+/** An image from this phone's clipboard (feature 2.2 images), copied into the cache. */
+private class ClipboardImageSource(private val file: java.io.File, override val mimeType: String) : FileSource {
+    override val name: String = file.name
+    override val clipboard = true
+    override fun open(offset: Long): InputStream = file.inputStream().also { it.channel.position(offset) }
+    override fun close() {}
+}
+
 /** A theme photo (7.4), re-encoded in memory. */
 private class ThemeSource(private val jpeg: ByteArray, override val theme: List<String>) : FileSource {
     override val name = "theme-photo.jpg"
@@ -289,13 +309,18 @@ private class ThemeSource(private val jpeg: ByteArray, override val theme: List<
 }
 
 /** Pending entries in the Downloads collection under Download/OmniLink. Needs no permission on Android 10+. */
-private class MediaStoreInbox(private val context: Context, private val wallpapers: Wallpapers) : Inbox {
+private class MediaStoreInbox(
+    private val context: Context,
+    private val wallpapers: Wallpapers,
+    private val clipboardImage: (FileOffer) -> Partial,
+) : Inbox {
     override fun free(): Long = runCatching {
         context.getSystemService(StorageManager::class.java).getAllocatableBytes(StorageManager.UUID_DEFAULT)
     }.getOrElse { Environment.getDataDirectory().usableSpace }
 
     override fun create(offer: FileOffer): Partial {
         if (offer.wallpaper) return wallpapers.partial(offer)
+        if (offer.clipboard) return clipboardImage(offer)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, safeName(offer.name))
             if (offer.mimeType.isNotEmpty()) put(MediaStore.MediaColumns.MIME_TYPE, offer.mimeType)

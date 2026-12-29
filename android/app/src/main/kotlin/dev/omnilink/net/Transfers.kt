@@ -50,6 +50,8 @@ interface FileSource : Closeable {
     val photo: Boolean get() = false
     /** The colours to make the desktop's theme from, with this photo as its wallpaper (feature 7.4); null for a plain file. */
     val theme: List<String>? get() = null
+    /** An image for the computer's clipboard (feature 2.2 images), not a file to keep. */
+    val clipboard: Boolean get() = false
     fun open(offset: Long): InputStream
 }
 
@@ -92,6 +94,8 @@ data class Progress(
     val outcome: Outcome? = null,
     /** The computer's wallpaper (feature 8.1), not a file of the user's. */
     val wallpaper: Boolean = false,
+    /** An image for a clipboard (feature 2.2 images), not a file of the user's. */
+    val clipboard: Boolean = false,
 )
 
 /** Writing failed on this side (storage), as opposed to the connection failing. */
@@ -245,7 +249,7 @@ class Transfers(
     private suspend fun receive(record: Incoming, previous: Incoming?, requestId: String) {
         val offer = record.offer
         val id = offer.transferId
-        val progress = Progress(id, safeName(offer.name), incoming = true, size = offer.size, wallpaper = offer.wallpaper)
+        val progress = Progress(id, safeName(offer.name), incoming = true, size = offer.size, wallpaper = offer.wallpaper, clipboard = offer.clipboard)
         try {
             // An offer again for a transfer this side holds part of: resume it if it is the same file.
             record.partial = previous?.partial
@@ -328,7 +332,7 @@ class Transfers(
         record.partial?.let { runCatching { it.discard() } }
         val reason = "Could not save the file: ${e.message ?: e.javaClass.simpleName}"
         finish(id, ok = false, reason)
-        report(Progress(id, safeName(record.offer.name), incoming = true, size = record.offer.size, outcome = Outcome.Failed(reason), wallpaper = record.offer.wallpaper))
+        report(Progress(id, safeName(record.offer.name), incoming = true, size = record.offer.size, outcome = Outcome.Failed(reason), wallpaper = record.offer.wallpaper, clipboard = record.offer.clipboard))
     }
 
     private suspend fun finish(id: String, ok: Boolean, error: String) {
@@ -363,6 +367,7 @@ fun offerFor(id: String, source: FileSource, size: Long, sha: ByteArray): FileOf
     sha256 = ByteString.copyFrom(sha)
     mimeType = source.mimeType
     photo = source.photo
+    clipboard = source.clipboard
     source.theme?.let { theme = photoTheme { colors += it } }
 }
 

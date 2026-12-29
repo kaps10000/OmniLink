@@ -67,6 +67,10 @@ struct FakeDesktop {
     agent_fails: std::sync::atomic::AtomicBool,
     /// The user at the desktop chooses Reject for agent tasks.
     rejects_tasks: std::sync::atomic::AtomicBool,
+    /// The image the desktop clipboard holds (2.2 images), if any.
+    image: Mutex<Option<Vec<u8>>>,
+    /// Images put on the clipboard, as (type, content).
+    images_set: Mutex<Vec<(String, Vec<u8>)>>,
     no_agent: std::sync::atomic::AtomicBool,
     /// What the user types when asked; None cancels.
     typed: Mutex<Option<String>>,
@@ -118,6 +122,8 @@ impl Default for FakeDesktop {
             agents: Mutex::default(),
             agent_fails: Default::default(),
             rejects_tasks: Default::default(),
+            image: Default::default(),
+            images_set: Default::default(),
             no_agent: Default::default(),
             typed: Mutex::default(),
             no_ask: Default::default(),
@@ -188,6 +194,25 @@ impl Desktop for FakeDesktop {
     fn set_clipboard<'a>(&'a self, text: &'a str) -> Pending<'a, anyhow::Result<()>> {
         self.clipboard.lock().unwrap().push(text.into());
         Box::pin(async { Ok(()) })
+    }
+
+    fn clipboard_image<'a>(&'a self, _mime: &'a str) -> Pending<'a, anyhow::Result<Vec<u8>>> {
+        let image = self.image.lock().unwrap().clone();
+        Box::pin(async move { image.ok_or_else(|| anyhow::anyhow!("no image")) })
+    }
+
+    fn set_clipboard_image<'a>(
+        &'a self,
+        mime: &'a str,
+        path: &'a std::path::Path,
+    ) -> Pending<'a, anyhow::Result<()>> {
+        let data = std::fs::read(path).unwrap();
+        self.images_set.lock().unwrap().push((mime.into(), data));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn clipboard_dir(&self) -> PathBuf {
+        self.downloads.join("clipboard")
     }
 
     fn locked(&self) -> Pending<'_, bool> {
@@ -795,6 +820,90 @@ async fn clipboard_is_off_until_enabled() {
     drop(phone.conn);
     assert_eq!(next_event(&mut events).await, Event::DevicesChanged);
     assert!(!desktop.clipboard.enabled(&phone.id));
+}
+
+fn image_offer(id: &str, mime: &str, data: &[u8]) -> v1::FileOffer {
+    v1::FileOffer {
+        mime_type: mime.into(),
+        clipboard: true,
+        ..offer(id, "clip.png", data)
+    }
+}
+
+#[tokio::test]
+async fn clipboard_images_travel_as_file_transfers() {
+    let (desktop, fake, addr) = clipboard_desktop().await;
+    let mut phone = Phone::connect(addr).await;
+    let png = b"\x89PNG from the phone".to_vec();
+
+    // Sync off: refused.
+    phone
+        .conn
+        .send(&image_offer("a", "image/png", &png))
+        .await
+        .unwrap();
+    let response: v1::FileResponse = phone.receive().await;
+    assert!(!response.accepted);
+    phone.send(&sync(true)).await;
+
+    // Not an image type, or locked: refused.
+    phone
+        .conn
+        .send(&image_offer("b", "text/html", &png))
+        .await
+        .unwrap();
+    assert!(!phone.receive::<v1::FileResponse>().await.accepted);
+    fake.lock(true);
+    phone
+        .conn
+        .send(&image_offer("c", "image/png", &png))
+        .await
+        .unwrap();
+    let response: v1::FileResponse = next_skipping_state(&mut phone).await;
+    assert_eq!(
+        (response.accepted, response.reason.as_str()),
+        (false, "locked")
+    );
+    fake.lock(false);
+
+    // Phone to desktop: on the clipboard, not in downloads, file gone.
+    phone
+        .conn
+        .send(&image_offer("d", "image/png", &png))
+        .await
+        .unwrap();
+    let response: v1::FileResponse = next_skipping_state(&mut phone).await;
+    assert!(response.accepted, "{}", response.reason);
+    upload(&phone, addr, "d", &png, 0).await;
+    let done: v1::FileDone = phone.receive().await;
+    assert!(done.ok, "{}", done.error);
+    assert_eq!(
+        *fake.images_set.lock().unwrap(),
+        [("image/png".to_string(), png.clone())]
+    );
+    assert!(listing(&fake.downloads.join("clipboard")).is_empty());
+    assert!(
+        !listing(&fake.downloads)
+            .iter()
+            .any(|n| n.starts_with("pasted"))
+    );
+
+    // Its echo from the clipboard watcher is not sent back.
+    *fake.image.lock().unwrap() = Some(png.clone());
+    clipboard::changed(&desktop, &types(&["image/png"]), b"").await;
+    phone.got_nothing(&desktop).await;
+
+    // Desktop to phone: a new image is offered for the clipboard, once.
+    let jpeg = b"jpeg from the desktop".to_vec();
+    *fake.image.lock().unwrap() = Some(jpeg.clone());
+    let image = types(&["image/jpeg", "image/png"]);
+    clipboard::changed(&desktop, &image, b"").await;
+    let offer: v1::FileOffer = phone.receive().await;
+    assert!(offer.clipboard);
+    assert_eq!(offer.mime_type, "image/png");
+    assert_eq!(offer.sha256, sha256(&jpeg));
+    clipboard::changed(&desktop, &image, b"").await;
+    phone.got_nothing(&desktop).await;
 }
 
 #[tokio::test]
@@ -1963,6 +2072,7 @@ fn offer(id: &str, name: &str, data: &[u8]) -> v1::FileOffer {
         photo: false,
         theme: None,
         wallpaper: false,
+        clipboard: false,
     }
 }
 

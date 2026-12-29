@@ -10,13 +10,20 @@ import android.os.Build
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import dev.omnilink.net.Handler
 import dev.omnilink.net.Link
 import dev.omnilink.net.LinkState
+import dev.omnilink.net.Outcome
+import dev.omnilink.net.Partial
+import dev.omnilink.net.Progress
 import dev.omnilink.net.Types
 import dev.omnilink.protocol.v1.ClipboardText
+import dev.omnilink.protocol.v1.FileOffer
 import dev.omnilink.protocol.v1.clipboardSync
 import dev.omnilink.protocol.v1.clipboardText
+import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +36,20 @@ import kotlinx.coroutines.launch
 
 /** Senders drop text over this size (UTF-8) rather than truncating it. */
 const val MAX_CLIPBOARD_BYTES = 256 * 1024
+
+/** Images on the clipboard (feature 2.2 images) travel as file transfers; larger ones are not sent or accepted. */
+const val MAX_CLIPBOARD_IMAGE = 32L * 1024 * 1024
+
+/** Image types sent and accepted, as the desktop does. */
+val CLIPBOARD_IMAGE_TYPES = listOf("image/png", "image/jpeg", "image/webp", "image/gif")
+
+/** Why a computer's clipboard image offer is refused, or null if it may be received. */
+fun imageRefusal(syncOn: Boolean, mimeType: String, size: Long): String? = when {
+    !syncOn -> "clipboard sync is off"
+    mimeType !in CLIPBOARD_IMAGE_TYPES -> "not an image type for the clipboard"
+    size <= 0 || size > MAX_CLIPBOARD_IMAGE -> "the image is over 32 MiB"
+    else -> null
+}
 
 /** The extra password managers set on a ClipDescription; ClipDescription.EXTRA_IS_SENSITIVE from API 33. */
 private const val IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
@@ -61,6 +82,63 @@ class Clipboard(private val app: OmniLinkApp) {
 
     private fun enabled(deviceId: String) = app.paired.value.any { it.id == deviceId && it.clipboardSync }
 
+    private val imageDir get() = File(app.cacheDir, "clipboard").apply { mkdirs() }
+
+    /** Where a computer's clipboard image is received; throws (refusing it) unless sync is on and it is a small image. */
+    fun partial(deviceId: String, offer: FileOffer): Partial {
+        imageRefusal(enabled(deviceId), offer.mimeType, offer.size)?.let { throw IOException(it) }
+        val ext = when (offer.mimeType) { "image/jpeg" -> "jpg"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "png" }
+        val hex = offer.sha256.toByteArray().joinToString("") { "%02x".format(it) }.take(16)
+        val whole = File(imageDir, "pasted-$hex.$ext")
+        return CachePartial(File(imageDir, "pasted-$hex.part"), whole)
+    }
+
+    /** A clipboard image transfer changed: a received one goes on the clipboard; the outcome shows as a Toast. */
+    fun imageProgress(computer: String, p: Progress) {
+        when (val outcome = p.outcome) {
+            null, Outcome.Cancelled -> {}
+            is Outcome.Received -> {
+                val file = File(outcome.location)
+                imageDir.listFiles()?.filter { it != file && it.name.startsWith("pasted-") }?.forEach { it.delete() }
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+                app.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newUri(app.contentResolver, "OmniLink image", uri))
+                app.toast("Image from $computer copied")
+            }
+            Outcome.Sent -> app.toast("Image copied to $computer")
+            is Outcome.Failed -> app.toast(
+                if (p.incoming) "Could not copy the image from $computer: ${outcome.reason}"
+                else "Could not copy the image to $computer: ${outcome.reason}",
+            )
+        }
+    }
+
+    /**
+     * Sends the image at [uri] (from this phone's clipboard) to every connected computer with clipboard sync on.
+     * Blocking: it copies the image into the cache first, while the clipboard's read grant lasts.
+     */
+    fun sendImage(uri: android.net.Uri, mimeType: String) {
+        val states = app.linkStates.value
+        val targets = app.paired.value.filter { it.clipboardSync && states[it.id] is LinkState.Connected }
+        if (targets.isEmpty()) return app.toast("No computer with clipboard sync is connected")
+        val ext = when (mimeType) { "image/jpeg" -> "jpg"; "image/webp" -> "webp"; "image/gif" -> "gif"; else -> "png" }
+        imageDir.listFiles()?.filter { it.name.startsWith("copied-") }?.forEach { it.delete() }
+        val file = File(imageDir, "copied-${System.currentTimeMillis()}.$ext")
+        try {
+            val input = app.contentResolver.openInputStream(uri) ?: throw IOException("the image cannot be read")
+            val copied = input.use { from -> FileOutputStream(file).use { to -> copyAtMost(from, to, MAX_CLIPBOARD_IMAGE + 1) } }
+            if (copied > MAX_CLIPBOARD_IMAGE) {
+                file.delete()
+                return app.toast("Not sent: the image is over 32 MiB")
+            }
+        } catch (e: Exception) {
+            file.delete()
+            return app.toast("Could not read the image: ${e.message}")
+        }
+        val started = app.files.sendClipboardImage(file, mimeType, targets.map { it.id })
+        if (started == 0) app.toast("Could not reach ${targets.joinToString { it.name }}")
+    }
+
     /** Sends [text] to every connected desktop with clipboard sync on, reporting the outcome in a Toast. */
     fun send(text: CharSequence?, sensitive: Boolean) {
         refusal(text, sensitive)?.let { return app.toast(it) }
@@ -82,6 +160,38 @@ class Clipboard(private val app: OmniLinkApp) {
                 else "Sent to ${sent.joinToString { it.name }}",
             )
         }
+    }
+}
+
+/** Copies at most [limit] bytes; returns how many. */
+private fun copyAtMost(from: java.io.InputStream, to: java.io.OutputStream, limit: Long): Long {
+    val buffer = ByteArray(64 * 1024)
+    var total = 0L
+    while (total < limit) {
+        val n = from.read(buffer, 0, minOf(buffer.size.toLong(), limit - total).toInt())
+        if (n < 0) break
+        to.write(buffer, 0, n)
+        total += n
+    }
+    return total
+}
+
+/** A clipboard image being received into the cache; committed by renaming. */
+private class CachePartial(private val part: File, private val whole: File) : Partial {
+    init {
+        FileOutputStream(part).close()
+    }
+
+    override val length get() = part.length()
+    override fun read() = part.inputStream()
+    override fun append() = FileOutputStream(part, true)
+    override fun commit(): String {
+        if (!part.renameTo(whole)) throw IOException("cannot store the image")
+        return whole.path
+    }
+
+    override fun discard() {
+        part.delete()
     }
 }
 
@@ -117,9 +227,24 @@ class SendClipboardActivity : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || isFinishing) return
         val clip = getSystemService(ClipboardManager::class.java).primaryClip
+        val app = application as OmniLinkApp
+        val sensitive = clip?.description?.extras?.getBoolean(IS_SENSITIVE) == true
         // ponytail: the first item only; multi-item clips are rare for text.
-        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)
-        (application as OmniLinkApp).clipboard.send(text, clip?.description?.extras?.getBoolean(IS_SENSITIVE) == true)
+        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val uri = item?.uri
+        val type = uri?.let { runCatching { contentResolver.getType(it) }.getOrNull() }
+        if (!sensitive && uri != null && type in CLIPBOARD_IMAGE_TYPES) {
+            // Read while this activity holds focus (and the clipboard's grant), off the main thread.
+            kotlin.concurrent.thread {
+                try {
+                    app.clipboard.sendImage(uri, type!!)
+                } finally {
+                    runOnUiThread { finish() }
+                }
+            }
+            return
+        }
+        app.clipboard.send(item?.coerceToText(this), sensitive)
         finish()
     }
 
