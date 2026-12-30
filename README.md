@@ -13,7 +13,8 @@ The phone and the computer find each other, pair once by comparing a 6-digit cod
 | Discovery, pairing, reconnect, unpairing | mDNS, QR code or IP address, 6-digit code | `omnilinkd pair`, notification, desktop app |
 | Phone battery and connection | sent while connected | Omarchy bar widget, desktop app, `omnilinkd status` |
 | Low phone battery | | a notification at 15%, once until the phone charges |
-| Clipboard sync, both ways (opt-in) | send from notification, tile or share menu | follows the clipboard, skips passwords, pauses while locked |
+| Clipboard sync, both ways (opt-in) | text and images; send from notification, tile or share menu | follows the clipboard, skips passwords, pauses while locked |
+| Screenshots to the clipboard (opt-in, one tile) | each new screenshot goes by itself, no tap | lands on the clipboard, ready to paste |
 | Links, both ways | "Open on computer" in the share menu | `omnilinkd send-link`, bar popup |
 | Files, both ways, resumable | share menu, Files page, progress with Cancel | drag and drop, `send-file`, lands in Downloads, progress in the Omarchy bar |
 | New photos as you take them (opt-in) | camera photos only, catches up after being away | saved in Pictures/OmniLink |

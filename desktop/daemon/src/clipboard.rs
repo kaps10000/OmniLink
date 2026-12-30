@@ -40,6 +40,11 @@ use tracing::{debug, info, warn};
 
 /// Larger text is dropped, not truncated, in both directions.
 pub const MAX_TEXT: usize = 256 * 1024;
+/// Images on the clipboard (feature 2.2 images) go as file transfers with
+/// `FileOffer.clipboard`; larger ones are not sent or accepted.
+pub const MAX_IMAGE: u64 = 32 * 1024 * 1024;
+/// Image types sent and accepted, in order of preference.
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 /// Offered types that mark content as a secret. wl-clipboard (`--sensitive`),
 /// KeePassXC and KDE apps use the first; the second is the macOS
 /// convention, which some cross-platform apps offer everywhere.
@@ -86,6 +91,22 @@ pub trait Desktop: Send + Sync {
     fn set_clipboard<'a>(&'a self, text: &'a str) -> Pending<'a, Result<()>>;
     /// Whether the screen is locked right now.
     fn locked(&self) -> Pending<'_, bool>;
+    /// The clipboard's content as `mime`, at most `MAX_IMAGE` + 1 bytes.
+    fn clipboard_image<'a>(&'a self, _mime: &'a str) -> Pending<'a, Result<Vec<u8>>> {
+        Box::pin(async { anyhow::bail!("no image clipboard here") })
+    }
+    /// Replaces the clipboard with the image in the file at `path`.
+    fn set_clipboard_image<'a>(
+        &'a self,
+        _mime: &'a str,
+        _path: &'a Path,
+    ) -> Pending<'a, Result<()>> {
+        Box::pin(async { anyhow::bail!("no image clipboard here") })
+    }
+    /// Where clipboard images are kept while they travel.
+    fn clipboard_dir(&self) -> PathBuf {
+        crate::files::clipboard_dir()
+    }
     /// Opens `url`, already checked by `link::validate`, in the default
     /// browser.
     fn open_url<'a>(&'a self, url: &'a str) -> Pending<'a, Result<()>>;
@@ -280,13 +301,19 @@ pub async fn received(daemon: &Daemon, device_id: &str, message: v1::ClipboardTe
 /// The desktop clipboard changed to `data`, offered as `types`. Sends it to
 /// every enabled device that does not already have it, including other
 /// devices when the change came from one of them.
-pub async fn changed(daemon: &Daemon, types: &[String], data: &[u8]) {
+pub async fn changed(daemon: &Arc<Daemon>, types: &[String], data: &[u8]) {
     let offered = |list: &[&str]| types.iter().any(|t| list.contains(&t.as_str()));
     if offered(&SECRET_TYPES) {
         debug!("clipboard: skipped content marked as secret");
         return;
     }
-    if !offered(&TEXT_TYPES) || offered(&FILE_TYPES) {
+    if offered(&FILE_TYPES) {
+        return;
+    }
+    if !offered(&TEXT_TYPES) {
+        if let Some(mime) = IMAGE_TYPES.into_iter().find(|m| offered(&[m])) {
+            image_changed(daemon, mime).await;
+        }
         return;
     }
     let Ok(text) = std::str::from_utf8(data) else {
@@ -322,6 +349,155 @@ pub async fn changed(daemon: &Daemon, types: &[String], data: &[u8]) {
             debug!(peer = %id, "clipboard not sent: {error:#}");
         }
     }
+}
+
+/// The file extension for an image type in `IMAGE_TYPES`.
+pub fn extension(mime: &str) -> &'static str {
+    match mime {
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        _ => "png",
+    }
+}
+
+/// What the device's last exchanged clipboard is set to for an image, so
+/// its echo and repeats are not sent again (a NUL never starts real text).
+fn image_mark(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(data);
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    format!("\0image:{hex}")
+}
+
+/// Whether a device's `FileOffer` with `clipboard` may be received, or why
+/// not: clipboard sync must be on for it, the image a supported type within
+/// `MAX_IMAGE`, and the screen unlocked.
+pub async fn image_offer(
+    daemon: &Daemon,
+    device_id: &str,
+    mime: &str,
+    size: u64,
+) -> Result<(), &'static str> {
+    if !daemon.clipboard.enabled(device_id) {
+        return Err("clipboard sync is off for this device");
+    }
+    if !IMAGE_TYPES.contains(&mime) {
+        return Err("not an image type for the clipboard");
+    }
+    if size == 0 || size > MAX_IMAGE {
+        return Err("the image is over 32 MiB");
+    }
+    if daemon.desktop.locked().await {
+        return Err("locked");
+    }
+    Ok(())
+}
+
+/// A clipboard image from a device has fully arrived at `path`: it goes on
+/// the desktop clipboard (the caller deletes the file).
+pub async fn apply_image(
+    daemon: &Daemon,
+    device_id: &str,
+    path: &Path,
+    mime: &str,
+) -> Result<(), String> {
+    if !daemon.clipboard.enabled(device_id) {
+        return Err("clipboard sync is off for this device".into());
+    }
+    if daemon.desktop.locked().await {
+        return Err("locked".into());
+    }
+    let file = path.to_path_buf();
+    let data = tokio::task::spawn_blocking(move || std::fs::read(file))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    // Recorded first, so the watcher sees the change as this device's echo.
+    if let Some(last) = daemon.clipboard.enabled.lock().unwrap().get_mut(device_id) {
+        *last = Some(image_mark(&data));
+    }
+    daemon
+        .desktop
+        .set_clipboard_image(mime, path)
+        .await
+        .map_err(|e| format!("could not set the clipboard: {e:#}"))?;
+    info!(peer = %device_id, "clipboard image applied");
+    daemon.emit(Event::ClipboardReceived(device_id.into()));
+    Ok(())
+}
+
+/// The desktop copied an image offered as `mime`: sends it to every enabled
+/// device that does not already have it, as a clipboard file transfer.
+async fn image_changed(daemon: &Arc<Daemon>, mime: &str) {
+    let clipboard = &daemon.clipboard;
+    if clipboard.enabled.lock().unwrap().is_empty() {
+        return;
+    }
+    if daemon.desktop.locked().await {
+        info!("screen locked: clipboard image not sent");
+        return;
+    }
+    let data = match daemon.desktop.clipboard_image(mime).await {
+        Ok(data) => data,
+        Err(error) => return debug!("clipboard image not read: {error:#}"),
+    };
+    if data.is_empty() || data.len() as u64 > MAX_IMAGE {
+        return;
+    }
+    let mark = image_mark(&data);
+    let targets: Vec<String> = clipboard
+        .enabled
+        .lock()
+        .unwrap()
+        .iter_mut()
+        .filter(|(_, last)| last.as_deref() != Some(mark.as_str()))
+        .map(|(id, last)| {
+            *last = Some(mark.clone());
+            id.clone()
+        })
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let dir = daemon.desktop.clipboard_dir();
+    let path = dir.join(format!("copied-{}.{}", &mark[7..23], extension(mime)));
+    let target = path.clone();
+    let written = tokio::task::spawn_blocking(move || write_private(&dir, &target, &data)).await;
+    if !matches!(written, Ok(Ok(()))) {
+        return warn!("clipboard image not stored: {written:?}");
+    }
+    for id in targets {
+        if let Err(error) = crate::files::send_clipboard(daemon, &id, &path, mime) {
+            debug!(peer = %id, "clipboard image not sent: {error:#}");
+        }
+    }
+}
+
+/// Writes `data` to `path` in `dir` (mode 700) readable only by this user,
+/// first removing copies from earlier than 10 minutes ago.
+fn write_private(dir: &Path, path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    for entry in std::fs::read_dir(dir)?.flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(600));
+        if old && entry.file_name().to_string_lossy().starts_with("copied-") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    std::io::Write::write_all(&mut file, data)
 }
 
 /// The device's session ended or a new one began: sync is off again.
@@ -438,6 +614,42 @@ impl Desktop for Wayland {
             stdin.write_all(text.as_bytes()).await?;
             drop(stdin);
             let status = timeout(COMMAND_TIMEOUT, child.wait())
+                .await
+                .context("wl-copy timed out")??;
+            ensure!(status.success(), "wl-copy failed: {status}");
+            Ok(())
+        })
+    }
+
+    fn clipboard_image<'a>(&'a self, mime: &'a str) -> Pending<'a, Result<Vec<u8>>> {
+        Box::pin(async move {
+            use tokio::io::AsyncReadExt;
+            let mut child = self
+                .command("wl-paste")
+                .args(["--no-newline", "--type", mime])
+                .stdout(Stdio::piped())
+                .spawn()
+                .context("wl-paste")?;
+            let stdout = child.stdout.take().context("wl-paste stdout")?;
+            let mut data = Vec::new();
+            let mut limited = stdout.take(MAX_IMAGE + 1);
+            timeout(Duration::from_secs(10), limited.read_to_end(&mut data))
+                .await
+                .context("wl-paste timed out")??;
+            Ok(data)
+        })
+    }
+
+    fn set_clipboard_image<'a>(&'a self, mime: &'a str, path: &'a Path) -> Pending<'a, Result<()>> {
+        Box::pin(async move {
+            let file = std::fs::File::open(path).context("the received image")?;
+            let mut child = self
+                .command("wl-copy")
+                .args(["--type", mime])
+                .stdin(Stdio::from(file))
+                .spawn()
+                .context("wl-copy")?;
+            let status = timeout(Duration::from_secs(10), child.wait())
                 .await
                 .context("wl-copy timed out")??;
             ensure!(status.success(), "wl-copy failed: {status}");
@@ -846,7 +1058,13 @@ async fn hyprctl(socket: &Path, request: &str) -> Option<String> {
 }
 
 /// Run by `wl-paste --watch` for each new selection; prints one line,
-/// `<offered types>\t<content in hex>`. wl-paste sets `CLIPBOARD_STATE` to
+/// `<offered types>\t<content in hex>`. The watch has no `--type`: with one,
+/// wl-paste runs the script only for selections offering that type, so an
+/// image copied on its own never reached the daemon. wl-paste then pipes the
+/// selection in a type of its choosing (a text type when one is offered); the
+/// content is printed only when a text type is offered, and otherwise (an
+/// image) the line carries the types alone and `image_changed` reads the
+/// image itself. wl-paste sets `CLIPBOARD_STATE` to
 /// `sensitive` for a selection offering `x-kde-passwordManagerHint`, and to
 /// `nil` for an empty one; then nothing is printed and the content is never
 /// read. The content and `CLIPBOARD_STATE` belong to the same selection; the
@@ -857,8 +1075,12 @@ fn on_change_script() -> String {
     format!(
         r#"trap 'kill $PPID' PIPE
 [ "$CLIPBOARD_STATE" = data ] || exit 0
-printf '%s\t' "$(wl-paste --list-types | tr '\n' ' ')"
-head -c {} | od -An -v -tx1 | tr -d ' \n'
+types=$(wl-paste --list-types | tr '\n' ' ')
+printf '%s\t' "$types"
+case " $types" in
+*" text/plain"*|*" UTF8_STRING "*|*" STRING "*|*" TEXT "*) head -c {} | od -An -v -tx1 | tr -d ' \n' ;;
+*) cat >/dev/null ;;
+esac
 echo"#,
         MAX_TEXT + 1
     )
@@ -897,10 +1119,10 @@ pub async fn watch(daemon: Arc<Daemon>) {
     }
 }
 
-async fn watch_once(daemon: &Daemon, wayland: &str) -> Result<()> {
+async fn watch_once(daemon: &Arc<Daemon>, wayland: &str) -> Result<()> {
     let mut child = Command::new("wl-paste")
         .env("WAYLAND_DISPLAY", wayland)
-        .args(["--type", UTF8_TEXT, "--watch", "sh", "-c"])
+        .args(["--watch", "sh", "-c"])
         .arg(on_change_script())
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -942,6 +1164,59 @@ fn on_path(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    /// Runs the watch script as wl-paste would, with a fake `wl-paste` that
+    /// lists `types`, and returns the line it prints.
+    fn run_watch_script(types: &str, content: &[u8]) -> String {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!(
+            "omnilink-watch-{}-{}",
+            std::process::id(),
+            types.len()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("wl-paste");
+        std::fs::write(
+            &fake,
+            format!("#!/bin/sh\nprintf '{}\\n'\n", types.replace(' ', "\\n")),
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(super::on_change_script())
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    dir.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .env("CLIPBOARD_STATE", "data")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(content).unwrap();
+        let out = child.wait_with_output().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    // An image copied on its own must reach the daemon (the watch once had
+    // `--type text/plain;charset=utf-8`, so wl-paste never ran the script for
+    // it), with its types and no content; text still comes with its content.
+    #[test]
+    fn watch_script_reports_images_and_text() {
+        let image = run_watch_script("image/png image/bmp", b"\x89PNG\r\n");
+        assert_eq!(image, "image/png image/bmp \t\n");
+        let text = run_watch_script("text/plain;charset=utf-8 TEXT", b"hi");
+        assert_eq!(text, "text/plain;charset=utf-8 TEXT \t6869\n");
+        let plain = run_watch_script("UTF8_STRING", b"ok");
+        assert_eq!(plain, "UTF8_STRING \t6f6b\n");
+    }
     #[tokio::test]
     async fn hyprlands_socket_answers_a_request() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

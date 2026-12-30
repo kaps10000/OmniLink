@@ -34,7 +34,7 @@
 //! it never touches a transfer that moved on without it.
 
 use crate::{
-    dbus, input, link, notify, photo_theme,
+    clipboard, dbus, input, link, notify, photo_theme,
     server::{Daemon, Event, IDLE_TIMEOUT},
     wire,
 };
@@ -125,6 +125,10 @@ struct Transfer {
     /// Outgoing wallpaper the phone asked for (feature 8.1): not a transfer
     /// of the user's, so no events announce it.
     wallpaper: bool,
+    /// An image for the clipboard (feature 2.2 images), with its MIME type:
+    /// incoming, put on the clipboard instead of placed; outgoing, offered
+    /// with `clipboard`.
+    clipboard: Option<String>,
     stage: Stage,
     /// New with every stage, so a timer or task from an earlier one does
     /// nothing.
@@ -218,7 +222,19 @@ pub async fn offered(
     }
 
     let theme = offer.theme.map(|theme| theme.colors);
+    let image = if offer.clipboard {
+        match clipboard::image_offer(daemon, device, &offer.mime_type, offer.size).await {
+            Ok(()) => Some(offer.mime_type.clone()),
+            Err(reason) => return refuse(daemon, device, request_id, id, reason.into()).await,
+        }
+    } else {
+        None
+    };
     let (dir, name) = match &theme {
+        _ if image.is_some() => (
+            daemon.desktop.clipboard_dir(),
+            format!("pasted.{}", clipboard::extension(&offer.mime_type)),
+        ),
         Some(colors) => match theme_dir(daemon, device, colors, offer.size).await {
             Ok(dir) => (dir, "photo.jpg".to_string()),
             Err(reason) => return refuse(daemon, device, request_id, id, reason.into()).await,
@@ -254,6 +270,7 @@ pub async fn offered(
         sha256: offer.sha256,
         theme,
         wallpaper: false,
+        clipboard: image,
         stage: Stage::Accepted(0),
         token,
     };
@@ -741,9 +758,15 @@ impl Run<'_> {
                     .lock()
                     .unwrap()
                     .get(key)
-                    .map(|t| (t.name.clone(), t.theme.clone()));
-                let Some((name, theme)) = found else { return };
-                if let Some(colors) = theme {
+                    .map(|t| (t.name.clone(), t.theme.clone(), t.clipboard.clone()));
+                let Some((name, theme, image)) = found else {
+                    return;
+                };
+                if let Some(mime) = image {
+                    let applied = clipboard::apply_image(daemon, &key.0, partial, &mime).await;
+                    let _ = fs::remove_file(partial);
+                    applied.map(|()| None)
+                } else if let Some(colors) = theme {
                     apply_theme(daemon, partial, &colors).await.map(|()| None)
                 } else {
                     let partial = partial.to_path_buf();
@@ -1123,6 +1146,16 @@ pub fn download_dir() -> PathBuf {
 
 /// Where photos the phone takes go (feature 5.4): `OmniLink` in the XDG
 /// pictures folder.
+/// Where clipboard images (feature 2.2 images) wait while they travel:
+/// `omnilink/clipboard` in the XDG cache folder.
+pub fn clipboard_dir() -> PathBuf {
+    env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .unwrap_or_else(|| home().join(".cache"))
+        .join("omnilink/clipboard")
+}
+
 pub fn photo_dir() -> PathBuf {
     user_dir("XDG_PICTURES_DIR")
         .unwrap_or_else(|| home().join("Pictures"))
@@ -1185,7 +1218,18 @@ pub(crate) fn uuid() -> String {
 /// transfer id at once; the file is hashed, offered, and sent in the
 /// background, and the result comes as `Event::TransferEnded`.
 pub async fn send(daemon: &Arc<Daemon>, device: &str, path: &Path) -> Result<String> {
-    start(daemon, device, path, false)
+    start(daemon, device, path, false, None)
+}
+
+/// Sends an image the desktop copied to a device's clipboard (feature 2.2
+/// images); see `send`.
+pub fn send_clipboard(
+    daemon: &Arc<Daemon>,
+    device: &str,
+    path: &Path,
+    mime: &str,
+) -> Result<String> {
+    start(daemon, device, path, false, Some(mime.into()))
 }
 
 /// Sends a wallpaper file the phone asked for (feature 8.1), in place of an
@@ -1203,10 +1247,16 @@ pub fn send_wallpaper(daemon: &Arc<Daemon>, device: &str, path: &Path) -> Result
     for key in earlier {
         end(daemon, &key, None, false, "asked for again");
     }
-    start(daemon, device, path, true).map(drop)
+    start(daemon, device, path, true, None).map(drop)
 }
 
-fn start(daemon: &Arc<Daemon>, device: &str, path: &Path, wallpaper: bool) -> Result<String> {
+fn start(
+    daemon: &Arc<Daemon>,
+    device: &str,
+    path: &Path,
+    wallpaper: bool,
+    clipboard: Option<String>,
+) -> Result<String> {
     ensure!(
         daemon.connected().contains_key(device),
         "device {device} is not connected"
@@ -1236,6 +1286,7 @@ fn start(daemon: &Arc<Daemon>, device: &str, path: &Path, wallpaper: bool) -> Re
         sha256: Vec::new(),
         theme: None,
         wallpaper,
+        clipboard,
         stage: Stage::Hashing,
         token,
     };
@@ -1297,10 +1348,11 @@ async fn offer(daemon: Arc<Daemon>, key: Key, token: u64, file: File) {
             sha256: sha256.clone(),
             // ponytail: none; the phone guesses from the name. Add a guess if
             // a phone ever needs it.
-            mime_type: String::new(),
+            mime_type: t.clipboard.clone().unwrap_or_default(),
             photo: false,
             theme: None,
             wallpaper: t.wallpaper,
+            clipboard: t.clipboard.is_some(),
         };
         let envelope = wire::pack(&daemon.identity.device_id, "", &offer);
         // Offered before it is queued, so even an instant answer finds it.

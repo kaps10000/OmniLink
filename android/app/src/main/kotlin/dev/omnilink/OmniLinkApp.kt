@@ -275,6 +275,15 @@ class OmniLinkApp : Application() {
         paired.value = trust.list()
     }
 
+    /** Turning it on turns on clipboard sync too, so this one switch is all a user sets. */
+    fun setScreenshotsToClipboard(deviceId: String, enabled: Boolean) {
+        // Only screenshots taken from now on.
+        if (enabled) photos.startScreenshotsFromNow(deviceId)
+        if (enabled && paired.value.none { it.id == deviceId && it.clipboardSync }) trust.setClipboardSync(deviceId, true)
+        trust.setScreenshotsToClipboard(deviceId, enabled)
+        paired.value = trust.list()
+    }
+
     fun setBrowsePhotos(deviceId: String, enabled: Boolean) {
         trust.setBrowsePhotos(deviceId, enabled)
         paired.value = trust.list()

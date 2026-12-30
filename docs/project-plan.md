@@ -1031,7 +1031,11 @@ with sessions that carry messages in both directions.
         connection status                                       
 
   2.2   Clipboard sync, both      None needed; pauses while     done
-        directions                locked (`omarchy.lock`)       
+        directions (text; images  locked (`omarchy.lock`)       
+        building, as clipboard
+        file transfers; new phone
+        screenshots go by
+        themselves, opt-in)
 
   2.3   File transfer, both       Menu entry / launcher action  done     
         directions                "send file to phone"          

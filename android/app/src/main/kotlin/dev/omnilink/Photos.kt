@@ -158,9 +158,15 @@ class Photos(private val app: OmniLinkApp) {
         worker.post { sent.edit().putLong(deviceId, newest()).putLong("from:$deviceId", now).apply() }
     }
 
-    /** Sends each computer that has it on the camera's photos it has not had. On [worker]. */
+    /** Called when screenshots to the clipboard is turned on for [deviceId]. */
+    fun startScreenshotsFromNow(deviceId: String) {
+        worker.post { sent.edit().putLong("shot:$deviceId", newest()).apply() }
+    }
+
+    /** Sends each computer that has it on the camera's photos it has not had, and new screenshots. On [worker]. */
     private fun sendNew() {
         if (!permitted()) return
+        sendScreenshots()
         for (device in app.paired.value.filter { it.sendPhotos && it.id in online }) {
             val mark = sent.getLong(device.id, -1)
             if (mark < 0) {
@@ -176,6 +182,34 @@ class Photos(private val app: OmniLinkApp) {
                 }
                 sent.edit().putLong(device.id, id).apply()
             }
+        }
+    }
+
+    /**
+     * Screenshots to the clipboard (2.2 images): the newest screenshot taken in the last [SCREENSHOT_FRESH] seconds
+     * goes to each connected computer with it and clipboard sync on. Older ones, and those taken while a computer
+     * was away, are only marked as seen: a clipboard holds one thing, and an old picture landing on it later would
+     * be a surprise. On [worker].
+     */
+    private fun sendScreenshots() {
+        val devices = app.paired.value.filter { it.screenshotsToClipboard && it.clipboardSync && it.id in online }
+        if (devices.isEmpty()) return
+        val now = System.currentTimeMillis() / 1000
+        val byMark = devices.groupBy { sent.getLong("shot:${it.id}", -1) }
+        for ((mark, group) in byMark) {
+            if (mark < 0) {
+                group.forEach { startScreenshotsFromNow(it.id) }
+                continue
+            }
+            val images = since(mark)
+            val shot = screenshotToSend(images, mark, now)
+            val newestSeen = images.maxOfOrNull { it.id } ?: mark
+            group.forEach { sent.edit().putLong("shot:${it.id}", newestSeen).apply() }
+            if (shot == null) continue
+            val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, shot)
+            val type = runCatching { app.contentResolver.getType(uri) }.getOrNull() ?: "image/png"
+            if (type !in CLIPBOARD_IMAGE_TYPES) continue
+            app.clipboard.sendScreenshot(uri, type, group.map { it.id })
         }
     }
 
@@ -212,6 +246,21 @@ data class Image(val id: Long, val path: String, val added: Long)
  */
 fun photosToSend(images: List<Image>, mark: Long, from: Long): List<Long> =
     images.filter { it.id > mark && it.added >= from && it.path.startsWith("DCIM/Camera/") }.map { it.id }.sorted()
+
+/** A screenshot older than this, in seconds, is not put on a computer's clipboard. */
+const val SCREENSHOT_FRESH = 120L
+
+/**
+ * The newest screenshot among [images] newer than [mark], if it was added within [SCREENSHOT_FRESH] of [now]
+ * (seconds since 1970). Screenshots are in a Screenshots folder: DCIM/Screenshots on Samsung, Pictures/Screenshots
+ * on Pixel and most others.
+ */
+fun screenshotToSend(images: List<Image>, mark: Long, now: Long): Long? =
+    images.filter { it.id > mark && isScreenshot(it.path) }.maxByOrNull { it.id }
+        ?.takeIf { now - it.added <= SCREENSHOT_FRESH }?.id
+
+/** Whether a MediaStore RELATIVE_PATH is a screenshot folder. */
+fun isScreenshot(path: String) = path.split('/').any { it.equals("Screenshots", ignoreCase = true) }
 
 /** The size asked of `loadThumbnail`, in pixels; Android may return a little more. */
 const val THUMBNAIL = 256
