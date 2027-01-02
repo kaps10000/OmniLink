@@ -69,6 +69,8 @@ const FILE_TYPES: [&str; 3] = [
     "application/vnd.portal.files",
 ];
 const UTF8_TEXT: &str = "text/plain;charset=utf-8";
+/// Asks how to open a received file (`packages/bin/omnilink-open`).
+const OPEN_WITH: &str = "omnilink-open";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
 /// Omarchy's: opens the default agent in a terminal with a prompt.
 const AGENT_LAUNCHER: &str = "omarchy-agent-prompt";
@@ -118,6 +120,11 @@ pub trait Desktop: Send + Sync {
     /// Opens an absolute path (a received file, or its folder) in its
     /// default application.
     fn open_path<'a>(&'a self, path: &'a Path) -> Pending<'a, Result<()>>;
+    /// Opens a received file the way the user picks (its default app, a
+    /// coding agent), where the desktop can ask; else in its default app.
+    fn open_received<'a>(&'a self, path: &'a Path) -> Pending<'a, Result<()>> {
+        self.open_path(path)
+    }
     /// Locks the screen (feature 3.6); never unlocks.
     fn lock_screen(&self) -> Pending<'_, Result<()>>;
     /// Where received files are saved (`files::download_dir` for real).
@@ -605,16 +612,16 @@ impl Wayland {
     /// `xdg-open arg`. `arg` is an http(s) URL or an absolute path, so never
     /// read as an option.
     async fn xdg_open(&self, arg: &OsStr) -> Result<()> {
-        // xdg-open may stay until the app it started exits; then it is
-        // left running (tokio reaps it) and the target counts as opened.
-        let mut child = self
-            .detached("xdg-open")
-            .arg(arg)
-            .spawn()
-            .context("xdg-open")?;
+        self.launch("xdg-open", arg).await
+    }
+
+    async fn launch(&self, program: &'static str, arg: &OsStr) -> Result<()> {
+        // It may stay until the app it started exits; then it is left
+        // running (tokio reaps it) and the target counts as opened.
+        let mut child = self.detached(program).arg(arg).spawn().context(program)?;
         if let Ok(status) = timeout(COMMAND_TIMEOUT, child.wait()).await {
             let status = status?;
-            ensure!(status.success(), "xdg-open failed: {status}");
+            ensure!(status.success(), "{program} failed: {status}");
         }
         Ok(())
     }
@@ -687,6 +694,17 @@ impl Desktop for Wayland {
         Box::pin(async move {
             ensure!(path.is_absolute(), "not an absolute path");
             self.xdg_open(path.as_os_str()).await
+        })
+    }
+
+    /// `omnilink-open` asks with Omarchy's menu, and stays until answered.
+    fn open_received<'a>(&'a self, path: &'a Path) -> Pending<'a, Result<()>> {
+        if !on_path(OPEN_WITH) {
+            return self.open_path(path);
+        }
+        Box::pin(async move {
+            ensure!(path.is_absolute(), "not an absolute path");
+            self.launch(OPEN_WITH, path.as_os_str()).await
         })
     }
 

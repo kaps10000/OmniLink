@@ -259,6 +259,12 @@ impl Desktop for FakeDesktop {
         Box::pin(async { Ok(()) })
     }
 
+    fn open_received<'a>(&'a self, path: &'a std::path::Path) -> Pending<'a, anyhow::Result<()>> {
+        let path = format!("asked: {}", path.display());
+        self.opened.lock().unwrap().push(path);
+        Box::pin(async { Ok(()) })
+    }
+
     fn download_dir(&self) -> PathBuf {
         self.downloads.clone()
     }
@@ -2736,7 +2742,11 @@ async fn received_file_is_announced_with_open_and_show() {
     FakeNotifications::action_invoked(&desktop.emitter, card.id, "show")
         .await
         .unwrap();
-    let expected = [path.to_string_lossy(), fake.downloads.to_string_lossy()];
+    // Open asks how; Show goes straight to the folder.
+    let expected = [
+        format!("asked: {}", path.display()),
+        fake.downloads.display().to_string(),
+    ];
     timeout(Duration::from_secs(5), async {
         while fake.opened() != expected {
             tokio::time::sleep(Duration::from_millis(10)).await;
